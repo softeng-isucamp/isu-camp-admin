@@ -216,6 +216,36 @@ describe("the landing host (home.kumpas.live)", () => {
   });
 });
 
+describe("the privacy notice", () => {
+  const privacyHeading = () => screen.findByRole("heading", { level: 1, name: "Privacy" });
+
+  it("renders on the landing host at /privacy without a session check or a redirect", async () => {
+    const replace = vi.fn();
+    vi.stubGlobal("location", { ...window.location, hostname: "home.kumpas.live", replace });
+    const me = vi.spyOn(services.auth, "me").mockResolvedValue(null);
+    renderApp("/privacy");
+    await privacyHeading();
+    expect(me).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByRole("link", { name: "Back to Kumpas" })).toHaveAttribute("href", "/");
+    expect(document.title).toBe("Privacy · Kumpas");
+  });
+
+  it("is public on other hosts too, and links back to /home", async () => {
+    vi.spyOn(services.auth, "me").mockResolvedValue(null);
+    renderApp("/privacy");
+    await privacyHeading();
+    expect(screen.getByRole("link", { name: "Back to Kumpas" })).toHaveAttribute("href", "/home");
+  });
+
+  it("is linked from the landing footer", async () => {
+    vi.spyOn(services.auth, "me").mockResolvedValue(null);
+    renderApp("/home");
+    await landingHeading();
+    expect(screen.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
+  });
+});
+
 describe("the admin host", () => {
   beforeEach(() => {
     vi.stubGlobal("location", { ...window.location, hostname: "admin.kumpas.live" });

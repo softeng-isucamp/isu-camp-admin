@@ -23,3 +23,6 @@ export function isLandingHost(hostname: string = typeof window === 'undefined' ?
 
 /** Same path, query and hash on the admin origin. */
 export const adminUrlFor = (location: { pathname: string; search: string; hash: string }) => `${ADMIN_ORIGIN}${location.pathname}${location.search}${location.hash}`
+
+/** The public privacy notice, on every host. Google's OAuth consent screen for the server backups links to it on the landing host. */
+export const PRIVACY_PATH = '/privacy'

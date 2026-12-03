@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { ADMIN_LOGIN_URL, APK_URL, WEB_APP_HOST, WEB_APP_URL, isLandingHost } from './links'
+import { ADMIN_LOGIN_URL, APK_URL, PRIVACY_PATH, WEB_APP_HOST, WEB_APP_URL, isLandingHost } from './links'
 import './landing.css'
+import { usePublicPageChrome } from './publicPage'
 import { HeroMap } from './HeroMap'
 import { apkQr, webQr } from './campusMap'
 import {
@@ -75,37 +76,6 @@ function useInView<T extends Element>(ref: RefObject<T | null>, rootMargin = '0p
     return () => io.disconnect()
   }, [ref, rootMargin])
   return inView
-}
-
-/** The admin shell sets body { min-width: 1080px }; a public page must reflow to phone width. */
-function usePublicPageChrome() {
-  useEffect(() => {
-    const body = document.body
-    const html = document.documentElement
-    const prev = { minWidth: body.style.minWidth, bg: body.style.background, scroll: html.style.scrollBehavior }
-    body.style.minWidth = '0'
-    body.style.background = '#08241a'
-    if (!window.matchMedia(RM_QUERY).matches) html.style.scrollBehavior = 'smooth'
-    const title = document.title
-    document.title = 'Kumpas · Stop guessing. Start navigating.'
-    // Phones: paint edge to edge past the notch (the page pads itself with env(safe-area-inset-*)) and
-    // tint the browser chrome to match the nav. Scoped to this page; the portal's head is restored on leave.
-    const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
-    const prevViewport = viewport?.content
-    if (viewport && !/viewport-fit/.test(viewport.content)) viewport.content = `${viewport.content}, viewport-fit=cover`
-    const theme = document.createElement('meta')
-    theme.name = 'theme-color'
-    theme.content = '#0a2b1c'
-    document.head.appendChild(theme)
-    return () => {
-      body.style.minWidth = prev.minWidth
-      body.style.background = prev.bg
-      html.style.scrollBehavior = prev.scroll
-      document.title = title
-      if (viewport && prevViewport !== undefined) viewport.content = prevViewport
-      theme.remove()
-    }
-  }, [])
 }
 
 /** False while the tab is in the background, so loops and timers can stop. */
@@ -685,6 +655,7 @@ function Footer({ platform }: { platform: Platform }) {
         <div className="lp-footer-base">
           <span>© {new Date().getFullYear()} Kumpas</span>
           <span>Map data © OpenStreetMap contributors</span>
+          <a href={PRIVACY_PATH}>Privacy</a>
         </div>
       </div>
     </footer>
@@ -694,7 +665,7 @@ function Footer({ platform }: { platform: Platform }) {
 export function Landing() {
   const root = useRef<HTMLDivElement>(null)
   const platform = usePlatform()
-  usePublicPageChrome()
+  usePublicPageChrome('Kumpas · Stop guessing. Start navigating.')
   useReveal(root)
   return (
     <div ref={root} className="lp">
