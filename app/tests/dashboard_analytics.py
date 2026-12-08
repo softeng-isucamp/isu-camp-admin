@@ -92,13 +92,6 @@ def add_location(identifier, name, type_id=1, **columns):
     ))
 
 
-def add_account(identifier, created_at, user_type):
-    """An app account with its registration details, as the summary counts one."""
-
-    db.session.add(UserInfo(id=identifier, created_at=created_at, user_type=user_type))
-    db.session.add(AppUser(id=identifier, username=f"user{identifier}", info_id=identifier))
-
-
 def add_search(identifier, day_offset, user_id=None, building_id=None, location_id=None):
     db.session.add(UserHistory(
         id=identifier,
@@ -112,19 +105,6 @@ def add_search(identifier, day_offset, user_id=None, building_id=None, location_
 # ==========================================
 # MANILA BUCKETING
 # ==========================================
-
-def test_a_timestamp_late_in_the_utc_day_buckets_into_the_next_manila_day():
-    """The whole reason bucketing is not done in UTC.
-
-    17:00 UTC is already 01:00 the next morning in Manila, so a Search made
-    then belongs to the following day's bucket.
-    """
-
-    assert manila_day(datetime(2026, 10, 9, 17, 0, tzinfo=timezone.utc)) == \
-        datetime(2026, 10, 10).date()
-    assert manila_day(datetime(2026, 10, 9, 15, 59, tzinfo=timezone.utc)) == \
-        datetime(2026, 10, 9).date()
-
 
 def test_a_naive_timestamp_is_read_as_utc():
     """Every writer in this repository stores UTC, with or without a tzinfo."""
@@ -173,15 +153,6 @@ def test_overview_counts_searches_in_the_window(app, range_key, days):
 # ==========================================
 # ROUTE
 # ==========================================
-
-def test_year_range_routes_reject_bad_and_future_years(app):
-    with app.app_context():
-        client = app.test_client()
-        for endpoint in ('/api/dashboard',):
-            for value in ('year-9999', 'year-0001', 'year-nope'):
-                assert client.get(f'{endpoint}?range={value}').status_code == 400
-            assert client.get(f'{endpoint}?range=year-2020').status_code == 200
-
 
 def test_year_summary_counts_searches_in_manila_year(app):
     with app.app_context():

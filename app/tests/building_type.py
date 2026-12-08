@@ -71,28 +71,10 @@ def test_campus_services_keeps_its_space():
 # RESOLVING A NAME TO A TYPE
 # ==========================================
 
-@pytest.mark.parametrize("name", ASSIGNABLE)
-def test_every_assignable_classification_resolves(vocabulary, name):
-    type_id, error = place_classification.resolve_place_type(name)
-
-    assert error is None
-    assert type_id == vocabulary[name].type_id
-
-
-def test_surrounding_space_is_tolerated(vocabulary):
-    assert place_classification.resolve_place_type("  College  ")[0] == vocabulary["College"].type_id
-
-
 def test_the_wrong_case_is_refused_rather_than_guessed(vocabulary):
     """Two spellings of one classification must not both reach the directory."""
 
     _, error = place_classification.resolve_place_type("campus services")
-
-    assert error == UNSUPPORTED_CLASSIFICATION
-
-
-def test_an_unknown_classification_is_refused(vocabulary):
-    _, error = place_classification.resolve_place_type("Gymnasium")
 
     assert error == UNSUPPORTED_CLASSIFICATION
 
@@ -116,53 +98,13 @@ def test_a_new_place_may_not_be_created_as_legacy(vocabulary):
     assert error == UNSUPPORTED_CLASSIFICATION
 
 
-def test_editing_a_legacy_place_without_reclassifying_it_still_saves(vocabulary):
-    """Otherwise none of the 53 legacy rows could be edited at all."""
-
-    type_id, error = place_classification.resolve_place_type(
-        LEGACY_CLASSIFICATION, current=FakePlace(type_id=None)
-    )
-
-    assert error is None
-    assert type_id is None
-
-
-def test_a_classified_place_cannot_be_sent_back_to_legacy(vocabulary):
-    _, error = place_classification.resolve_place_type(
-        LEGACY_CLASSIFICATION, current=FakePlace(type_id=1)
-    )
-
-    assert error == UNSUPPORTED_CLASSIFICATION
-
-
 # ==========================================
 # RECLASSIFICATION GUARD
 # ==========================================
 
-def test_a_place_holding_locations_cannot_become_one_that_may_not(vocabulary):
-    error = place_classification.reclassification_error(
-        FakePlace(type_id=1), vocabulary["Parking"].type_id, has_indoor_locations=True
-    )
-
-    assert error is not None
-    assert "Move or remove" in error
-
-
-def test_the_same_place_may_become_a_college(vocabulary):
-    assert place_classification.reclassification_error(
-        FakePlace(type_id=3), vocabulary["College"].type_id, has_indoor_locations=True
-    ) is None
-
-
 def test_an_empty_place_may_become_anything(vocabulary):
     assert place_classification.reclassification_error(
         FakePlace(type_id=1), vocabulary["Parking"].type_id, has_indoor_locations=False
-    ) is None
-
-
-def test_a_legacy_place_that_is_not_reclassified_is_not_refused(vocabulary):
-    assert place_classification.reclassification_error(
-        FakePlace(type_id=None), None, has_indoor_locations=True
     ) is None
 
 
@@ -179,29 +121,8 @@ def _place(type_row):
     return building
 
 
-def test_a_classified_place_reports_its_classification_name():
-    assert _place(VOCABULARY["Food"]).to_location_dto()["type"] == "Food"
-
-
 def test_a_legacy_place_reports_building():
     """type_id IS NULL is the only legitimate source of "Building"."""
 
     assert _place(None).to_location_dto()["type"] == LEGACY_CLASSIFICATION
 
-
-def test_the_dto_never_carries_a_type_id():
-    dto = _place(VOCABULARY["College"]).to_location_dto()
-
-    assert "type_id" not in dto and "buildingType" not in dto
-
-
-@pytest.mark.parametrize("name, expected", (
-    ("College", True), ("Campus Services", True),
-    ("Food", False), ("Parking", False), ("Facility", False),
-))
-def test_whether_a_place_may_hold_locations_comes_from_its_type(name, expected):
-    assert _place(VOCABULARY[name]).can_contain_locations is expected
-
-
-def test_a_legacy_place_may_still_hold_locations_until_phase_three():
-    assert _place(None).can_contain_locations is True

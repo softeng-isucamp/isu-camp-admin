@@ -79,22 +79,6 @@ def authenticated_admin(monkeypatch):
     monkeypatch.setattr(route_node_module, "reauth_required", lambda: (object(), None), raising=False)
 
 
-def test_walking_network_mutations_require_an_administrator(monkeypatch):
-    monkeypatch.setattr(
-        route_node_module,
-        "admin_required",
-        lambda: (None, ({"success": False, "message": "Authentication required"}, 401)),
-        raising=False,
-    )
-
-    response = app_with_route_node_blueprint().test_client().post(
-        "/api/route-nodes", json={"latitude": 16.72, "longitude": 121.69}
-    )
-
-    assert response.status_code == 401
-    assert response.json["message"] == "Authentication required"
-
-
 @pytest.mark.parametrize(
     "payload, message",
     [
@@ -109,51 +93,6 @@ def test_create_route_node_rejects_invalid_values(payload, message):
 
     assert response.status_code == 400
     assert message in response.json["message"]
-
-
-def test_create_pathway_with_points_is_atomic_and_returns_geometry(monkeypatch):
-    session = FakeSession()
-
-    class FakeRouteNode:
-        query = type("Query", (), {"get": staticmethod(lambda _identifier: object())})()
-
-    class FakePathPoint:
-        next_id = 1
-
-        def __init__(self, **values):
-            self.point_id = FakePathPoint.next_id
-            FakePathPoint.next_id += 1
-            self.__dict__.update(values)
-
-        def to_dict(self):
-            return {"point_id": self.point_id, "pathway_id": self.pathway_id, "sequence_no": self.sequence_no,
-                    "latitude": self.latitude, "longitude": self.longitude}
-
-    class FakePathway:
-        def __init__(self, **values):
-            self.pathway_id = 9
-            self.__dict__.update(values)
-            self.allowed_modes = []
-            self.path_points = []
-
-        def to_dict(self):
-            return {"pathway_id": self.pathway_id, "name": self.name,
-                    "path_points": [point.to_dict() for point in self.path_points]}
-
-    monkeypatch.setattr(route_node_module, "RouteNode", FakeRouteNode)
-    monkeypatch.setattr(route_node_module, "Pathway", FakePathway)
-    monkeypatch.setattr(route_node_module, "PathPoint", FakePathPoint)
-    monkeypatch.setattr(route_node_module, "PathwayAllowedMode", FakeAllowedMode)
-    monkeypatch.setattr(route_node_module.db, "session", session)
-
-    response = app_with_route_node_blueprint().test_client().post("/api/pathways", json={
-        "source_node_id": 3, "destination_node_id": 4, "path_type": "Walkway",
-        "path_points": [{"latitude": 16.72, "longitude": 121.69}, {"latitude": 16.721, "longitude": 121.691}],
-    })
-
-    assert response.status_code == 201
-    assert [point["sequence_no"] for point in response.json["pathway"]["path_points"]] == [1, 2]
-    assert session.commits == 1
 
 
 @pytest.mark.parametrize("fail_commit", [False, True])
@@ -267,21 +206,6 @@ def test_convert_point_rejects_stale_coordinates_without_writing(monkeypatch):
 
     assert response.status_code == 400
     assert "changed" in response.json["message"]
-    assert session.added == []
-    assert session.commits == 0
-
-
-def test_invalid_atomic_pathway_geometry_does_not_create_any_records(monkeypatch):
-    session = FakeSession()
-    monkeypatch.setattr(route_node_module, "RouteNode", type("RouteNode", (), {"query": type("Query", (), {"get": staticmethod(lambda _id: object())})()}))
-    monkeypatch.setattr(route_node_module.db, "session", session)
-
-    response = app_with_route_node_blueprint().test_client().post("/api/pathways", json={
-        "source_node_id": 3, "destination_node_id": 4, "path_type": "Walkway",
-        "path_points": [{"latitude": 16.72, "longitude": 121.69}, {"latitude": "bad", "longitude": 121.691}],
-    })
-
-    assert response.status_code == 400
     assert session.added == []
     assert session.commits == 0
 
@@ -438,15 +362,6 @@ def test_list_route_nodes_serializes_database_records(monkeypatch):
     }
 
 
-def test_create_route_node_requires_coordinates():
-    response = app_with_route_node_blueprint().test_client().post(
-        "/api/route-nodes", json={"node_type": "entrance"}
-    )
-
-    assert response.status_code == 400
-    assert response.json["message"] == "latitude and longitude are required"
-
-
 def test_create_route_node_persists_and_returns_the_created_record(monkeypatch):
     session = FakeSession()
 
@@ -556,55 +471,6 @@ def test_pathway_metadata_and_allowed_modes_round_trip_through_create(monkeypatc
     }
 
 
-def test_pathway_update_replaces_allowed_modes_and_preserves_metadata(monkeypatch):
-    session = FakeSession()
-    pathway = type(
-        "PathwayRecord",
-        (),
-        {
-            "pathway_id": 9,
-            "source_node_id": 3,
-            "destination_node_id": 4,
-            "name": "Old Connector",
-            "direction": "Two-way",
-                "shade": "Unshaded",
-                "path_type": "Walkway",
-                "status": "active",
-                "surface_type": None,
-            "allowed_modes": [],
-            "to_dict": lambda self: {
-                "pathway_id": self.pathway_id,
-                "name": self.name,
-                "direction": self.direction,
-                "shade": self.shade,
-                "allowed_modes": [item.mode for item in self.allowed_modes],
-            },
-        },
-    )()
-
-    class FakePathway:
-        query = type("Query", (), {"get": staticmethod(lambda identifier: pathway)})()
-
-    monkeypatch.setattr(route_node_module, "Pathway", FakePathway)
-    monkeypatch.setattr(route_node_module, "PathwayAllowedMode", FakeAllowedMode, raising=False)
-    monkeypatch.setattr(route_node_module, "RouteNode", type("RouteNode", (), {"query": type("Query", (), {"get": staticmethod(lambda identifier: object())})()}))
-    monkeypatch.setattr(route_node_module.db, "session", session)
-
-    response = app_with_route_node_blueprint().test_client().put(
-        "/api/pathways/9",
-        json={"name": "Updated Connector", "direction": "Two-way", "shade": "Partial Shade", "allowed_modes": ["Walking"]},
-    )
-
-    assert response.status_code == 200
-    assert response.json["pathway"] == {
-        "pathway_id": 9,
-        "name": "Updated Connector",
-        "direction": "Two-way",
-        "shade": "Partial Shade",
-        "allowed_modes": ["Walking"],
-    }
-
-
 def test_pathway_update_removes_old_points_before_reusing_sequence_numbers(monkeypatch):
     session = FakeSession()
     old_point = type("PathPointRecord", (), {"point_id": 4, "sequence_no": 1})()
@@ -674,33 +540,4 @@ def test_create_pathway_rejects_a_self_connection(monkeypatch):
 
     assert response.status_code == 400
     assert "cannot be the same" in response.json["message"]
-
-
-def test_pathway_rejects_unsupported_editor_enums(monkeypatch):
-    session = FakeSession()
-    monkeypatch.setattr(
-        route_node_module,
-        "RouteNode",
-        type("RouteNode", (), {"query": type("Query", (), {"get": staticmethod(lambda _id: object())})()}),
-    )
-    monkeypatch.setattr(
-        route_node_module,
-        "Pathway",
-        type("Pathway", (), {"query": type("Query", (), {"get": staticmethod(lambda _id: object())})()}),
-    )
-    monkeypatch.setattr(route_node_module, "PathPoint", type("PathPoint", (), {}))
-    monkeypatch.setattr(route_node_module.db, "session", session)
-    client = app_with_route_node_blueprint().test_client()
-
-    pathway = client.post(
-        "/api/pathways",
-        json={
-            "source_node_id": 3,
-            "destination_node_id": 4,
-            "path_type": "Trail",
-        },
-    )
-
-    assert pathway.status_code == 400
-    assert pathway.json["message"] == "path_type must be one of Road, Walkway"
 

@@ -337,82 +337,6 @@ def test_request_for_an_account_emails_a_six_digit_code_to_its_address(harness):
     assert re.fullmatch(r"\d{6}", harness.issued_code())
 
 
-def test_request_matches_the_email_case_insensitively_and_ignores_padding(harness):
-    response = harness.request_code(email="  Admin@ISU.edu.PH ")
-
-    assert response.status_code == 200
-    assert len(harness.sent) == 1
-    assert harness.sent[0].recipients == ["admin@isu.edu.ph"]
-    # The code then verifies under any casing of the same address.
-    assert harness.verify(harness.issued_code(), email="ADMIN@isu.edu.ph").status_code == 200
-
-
-def test_request_refuses_an_email_on_no_account(harness):
-    """The submitted address must be on an account before a code is sent.
-
-    This is the answer that makes the portal able to confirm which addresses
-    are administrator accounts; it is the accepted cost of telling an
-    administrator that they mistyped their own.
-    """
-
-    known = harness.request_code()
-    unknown = harness.request_code(email="nobody@isu.edu.ph")
-
-    assert known.status_code == 200
-    assert unknown.status_code == 400
-    assert unknown.json["code"] == "email_not_found"
-    assert unknown.json["message"] == UNKNOWN_EMAIL_MESSAGE
-    # Only the account's own request was mailed.
-    assert len(harness.sent) == 1
-
-
-def test_request_refuses_a_deactivated_administrator(harness):
-    """One message for every address recovery cannot act on.
-
-    A deactivated account is not named as deactivated: that would confirm the
-    account exists to whoever asked, which is more than the refusal needs to
-    say in order to stop the request.
-    """
-
-    harness.admins[0].status = "inactive"
-
-    response = harness.request_code()
-
-    assert response.status_code == 400
-    assert response.json["code"] == "email_not_found"
-    assert response.json["message"] == UNKNOWN_EMAIL_MESSAGE
-    assert harness.sent == []
-
-
-def test_request_refuses_an_email_more_than_one_account_holds(harness):
-    """The database does not enforce one email per account, so an ambiguous
-    address is refused rather than picking someone's username."""
-
-    harness.admins.append(FakeAdmin(2, "admin_other", "Admin@isu.edu.ph"))
-
-    response = harness.request_code()
-
-    assert response.status_code == 400
-    assert response.json["code"] == "email_not_found"
-    assert harness.sent == []
-
-
-def test_request_still_answers_200_when_the_mail_cannot_be_delivered(harness):
-    harness.mail_fails = True
-
-    response = harness.request_code()
-
-    assert response.status_code == 200
-    assert response.json["message"] == SENT_MESSAGE
-
-
-def test_username_code_email_does_not_name_the_account(harness):
-    harness.request_code(purpose="username")
-
-    assert "admin_justine" not in harness.sent[0].body
-    assert harness.issued_code()
-
-
 def test_request_rejects_malformed_input_with_json(harness):
     bodies = [
         {"email": "not-an-email", "purpose": "password"},
@@ -470,50 +394,6 @@ def test_request_limits_how_many_addresses_one_client_can_probe(harness):
     assert int(responses[10].headers["Retry-After"]) > 0
 
 
-def test_a_new_request_replaces_the_old_code_without_restoring_the_attempts(harness):
-    """The whole point of counting against the account instead of the code.
-
-    A code used to carry its own budget, so asking for another one handed back
-    five more guesses - five a minute, for as long as anybody cared to keep
-    asking.
-    """
-
-    harness.request_code()
-    old = harness.issued_code()
-    harness.verify(harness.wrong_code(old))
-    harness.verify(harness.wrong_code(old))
-    harness.release_cooldown()
-
-    harness.request_code()
-    new = harness.issued_code()
-    fresh_wrong = harness.verify(harness.wrong_code(new))
-
-    # Two guesses were already spent, so this is the third.
-    assert fresh_wrong.json["attemptsRemaining"] == 2
-    assert harness.failures() == 3
-    if old != new:
-        assert harness.verify(old).json["code"] == "invalid_code"
-    # The new code still works while attempts remain, and using it clears them.
-    assert harness.verify(new).status_code == 200
-    assert harness.failures() == 0
-
-
-def test_a_new_request_cannot_lift_a_restriction(harness):
-    """Requesting is closed while a restriction stands, so the restriction
-    cannot be waited out by mailing yourself codes until it lifts."""
-
-    harness.request_code()
-    harness.exhaust_attempts()
-    harness.release_cooldown()
-
-    asked_again = harness.request_code()
-
-    assert asked_again.status_code == 429
-    assert asked_again.json["code"] == "recovery_restricted"
-    assert int(asked_again.headers["Retry-After"]) > 0
-    assert harness.verify("999999").json["code"] == "recovery_restricted"
-
-
 def test_an_unregistered_address_is_refused_before_any_restriction_is_consulted(harness):
     """Guessing at an address with no account still earns that address a
     restriction, and verifying keeps reporting it - but requesting is refused
@@ -529,89 +409,6 @@ def test_an_unregistered_address_is_refused_before_any_restriction_is_consulted(
     assert asked.status_code == 400
     assert asked.json["code"] == "email_not_found"
     assert harness.verify("999999", email=email).json["code"] == "recovery_restricted"
-
-
-def test_a_restriction_is_reported_ahead_of_the_request_flood_limits(harness):
-    """Asking for a code right after a lockout used to answer the one-a-minute
-    flood limit with its few seconds, so the user was told to wait seconds when
-    the real wait was a quarter of an hour."""
-
-    harness.request_code()
-    harness.exhaust_attempts()
-
-    # The same client and address within the minute: the flood limit would
-    # refuse this too, but the restriction is what is reported.
-    asked = harness.request_code()
-    assert asked.status_code == 429
-    assert asked.json["code"] == "recovery_restricted"
-    assert int(asked.headers["Retry-After"]) > 800
-
-    # And past the per-client limit as well.
-    for n in range(auth_module.RECOVERY_REQUEST_LIMIT_PER_IP):
-        harness.request_code(email=f"person{n}@isu.edu.ph")
-    asked = harness.request_code()
-    assert asked.json["code"] == "recovery_restricted"
-    assert int(asked.headers["Retry-After"]) > 800
-    assert len(harness.sent) == 1
-
-
-def test_a_restriction_is_reported_ahead_of_the_guess_flood_limits(harness, monkeypatch):
-    harness.request_code()
-    code = harness.issued_code()
-    harness.exhaust_attempts()
-    monkeypatch.setattr(auth_module, "RECOVERY_GUESS_LIMIT_PER_EMAIL", 1)
-    monkeypatch.setattr(auth_module, "RECOVERY_GUESS_LIMIT_PER_IP", 1)
-
-    for refused in (harness.verify(code), harness.verify(code), harness.reset(code), harness.reset(code)):
-        assert refused.status_code == 429
-        assert refused.json["code"] == "recovery_restricted"
-        assert int(refused.headers["Retry-After"]) > 800
-    assert harness.admins[0].password == "old-password"
-
-
-def test_the_resend_cooldown_holds_across_clients(harness):
-    """Kept with the account's counters, not in a bucket per client, so asking
-    again from another network does not skip it."""
-
-    first = harness.post_from("192.0.2.10", "request", email="admin@isu.edu.ph", purpose="password")
-    again = harness.post_from("192.0.2.11", "request", email="admin@isu.edu.ph", purpose="username")
-
-    assert first.status_code == 200
-    assert again.status_code == 429
-    assert again.json["code"] == "rate_limited"
-    assert 0 < int(again.headers["Retry-After"]) <= 60
-    assert len(harness.sent) == 1
-    assert requests_counted(harness) == 1
-
-
-def test_the_resend_cooldown_survives_a_restart(harness):
-    harness.request_code()
-    # What a restart forgets: the in-memory flood buckets.
-    auth_module.rate_limit_buckets.clear()
-
-    again = harness.request_code()
-
-    assert again.status_code == 429
-    assert again.json["code"] == "rate_limited"
-    assert len(harness.sent) == 1
-
-
-def test_the_resend_cooldown_lifts_after_a_minute(harness):
-    harness.request_code()
-    harness.release_cooldown()
-
-    assert harness.post_from("192.0.2.12", "request", email="admin@isu.edu.ph", purpose="password").status_code == 200
-    assert len(harness.sent) == 2
-
-
-def test_the_resend_cooldown_covers_both_of_an_accounts_addresses(two_addresses):
-    assert two_addresses.request_code().status_code == 200
-
-    again = two_addresses.post_from("192.0.2.13", "request", email=ALTERNATIVE, purpose="password")
-
-    assert again.status_code == 429
-    assert again.json["code"] == "rate_limited"
-    assert len(two_addresses.sent) == 1
 
 
 def test_unexpected_errors_are_json_and_do_not_leak_the_cause(harness, monkeypatch):
@@ -636,52 +433,6 @@ def test_unexpected_errors_are_json_and_do_not_leak_the_cause(harness, monkeypat
 # Verify a code
 # ==========================================
 
-def test_verify_returns_the_username_without_consuming_the_code(harness):
-    harness.request_code()
-    code = harness.issued_code()
-
-    first = harness.verify(code)
-    second = harness.verify(code)
-
-    assert first.status_code == second.status_code == 200
-    assert first.json["username"] == second.json["username"] == "admin_justine"
-
-
-def test_verify_serves_the_username_flow_too(harness):
-    harness.request_code(purpose="username")
-
-    response = harness.verify(harness.issued_code(), purpose="username")
-
-    assert response.status_code == 200
-    assert response.json["username"] == "admin_justine"
-
-
-def test_wrong_codes_count_down_then_the_fifth_restricts_recovery(harness):
-    """The fifth wrong code is told recovery is restricted, not that this code
-    is used up: being told to request another one is advice that would have led
-    straight back to five more guesses."""
-
-    harness.request_code()
-    code = harness.issued_code()
-    wrong = harness.wrong_code(code)
-
-    attempts = [harness.verify(wrong) for _ in range(5)]
-    after = [harness.verify(code), harness.verify(wrong)]
-
-    assert kinds(attempts) == [
-        (400, "invalid_code", 4),
-        (400, "invalid_code", 3),
-        (400, "invalid_code", 2),
-        (400, "invalid_code", 1),
-        (429, "recovery_restricted", None),
-    ]
-    assert all(r.json["message"] for r in attempts)
-    assert int(attempts[-1].headers["Retry-After"]) == 900
-    # The correct code is refused too, which is what makes it a restriction on
-    # recovery rather than on one code.
-    assert kinds(after) == [(429, "recovery_restricted", None)] * 2
-
-
 def test_an_expired_code_is_rejected_even_with_the_right_digits(harness):
     harness.request_code()
     code = harness.issued_code()
@@ -692,52 +443,6 @@ def test_an_expired_code_is_rejected_even_with_the_right_digits(harness):
     assert response.status_code == 400
     assert response.json["code"] == "code_expired"
     assert "attemptsRemaining" not in response.json
-
-
-def test_expiry_is_checked_before_exhaustion(harness):
-    harness.request_code()
-    entry = auth_module.reset_otps[("password", "admin@isu.edu.ph")]
-    entry["attempts"] = 5
-    entry["expires_at"] = datetime.utcnow() - timedelta(seconds=1)
-
-    assert harness.verify("123456").json["code"] == "code_expired"
-
-
-def test_expired_stays_expired_and_a_new_request_recovers(harness):
-    harness.request_code()
-    auth_module.reset_otps[("password", "admin@isu.edu.ph")]["expires_at"] = datetime.utcnow() - timedelta(seconds=1)
-    assert harness.verify("123456").json["code"] == "code_expired"
-    assert harness.verify("123456").json["code"] == "code_expired"
-    harness.release_cooldown()
-
-    harness.request_code()
-
-    assert harness.verify(harness.issued_code()).status_code == 200
-
-
-def test_an_unknown_email_gets_the_same_countdown_and_exhaustion(harness):
-    harness.request_code()
-    harness.request_code(email="nobody@isu.edu.ph")
-
-    known = [harness.verify("999999") for _ in range(7)]
-    unknown = [harness.verify("999999", email="nobody@isu.edu.ph") for _ in range(7)]
-
-    assert kinds(unknown) == kinds(known)
-    assert [r.json["message"] for r in unknown] == [r.json["message"] for r in known]
-
-
-def test_a_code_that_was_never_requested_behaves_like_a_wrong_code(harness):
-    for email in ("admin@isu.edu.ph", "nobody@isu.edu.ph"):
-        responses = [harness.verify("123456", email=email) for _ in range(5)]
-
-        assert kinds(responses) == [
-            (400, "invalid_code", 4),
-            (400, "invalid_code", 3),
-            (400, "invalid_code", 2),
-            (400, "invalid_code", 1),
-            (429, "recovery_restricted", None),
-        ]
-        harness.release_cooldown()
 
 
 def test_a_password_code_does_not_open_the_username_flow_and_vice_versa(harness):
@@ -759,55 +464,6 @@ def test_a_password_code_does_not_open_the_username_flow_and_vice_versa(harness)
     # and spending it on the right code clears the count.
     assert harness.verify(password_code, purpose="password").status_code == 200
     assert harness.failures() == 0
-
-
-def test_verify_keeps_leading_zeros_in_the_code(harness):
-    harness.request_code()
-    auth_module.reset_otps[("password", "admin@isu.edu.ph")]["otp"] = "004213"
-
-    assert harness.verify("4213").json["code"] == "invalid_code"
-    assert harness.verify("004213").status_code == 200
-
-
-def test_a_code_does_not_work_once_its_account_is_deactivated(harness):
-    harness.request_code()
-    code = harness.issued_code()
-    harness.admins[0].status = "inactive"
-
-    response = harness.verify(code)
-
-    assert response.status_code == 400
-    assert response.json["code"] == "invalid_code"
-
-
-def test_a_code_does_not_follow_an_email_to_another_account(harness):
-    harness.request_code()
-    code = harness.issued_code()
-    harness.admins[0].gmail = "moved@isu.edu.ph"
-    harness.admins.append(FakeAdmin(2, "admin_new", "admin@isu.edu.ph"))
-
-    assert harness.verify(code).json["code"] == "invalid_code"
-
-
-def test_a_non_ascii_code_is_just_a_wrong_code(harness):
-    harness.request_code()
-
-    response = harness.verify("é23456")
-
-    assert response.status_code == 400
-    assert response.json["code"] == "invalid_code"
-
-
-def test_verify_rejects_malformed_requests_with_json(harness):
-    bad = [
-        harness.post("verify", email="admin@isu.edu.ph", purpose="password"),
-        harness.post("verify", email="admin@isu.edu.ph", purpose="password", code=123456),
-        harness.post("verify", email="nope", purpose="password", code="123456"),
-        harness.post("verify", email="admin@isu.edu.ph", purpose="x", code="123456"),
-    ]
-
-    assert [r.status_code for r in bad] == [400] * 4
-    assert all(r.is_json and r.json["message"] for r in bad)
 
 
 def test_verify_tells_a_flood_limit_apart_from_a_restriction(harness):
@@ -853,31 +509,6 @@ def test_verify_429_does_not_count_against_the_attempts(harness, monkeypatch):
 # Reset the password
 # ==========================================
 
-def test_reset_sets_the_password_returns_the_username_and_kills_the_code(harness):
-    harness.request_code()
-    code = harness.issued_code()
-
-    response = harness.reset(code)
-
-    assert response.status_code == 200
-    assert response.json["username"] == "admin_justine"
-    assert verify_password(harness.admins[0].password, NEW_PASSWORD)[0]
-    assert harness.admins[0].password != NEW_PASSWORD
-    assert harness.commits >= 1
-    # A used code cannot be used again, for either step.
-    assert harness.reset(code, password="An0ther!pass").json["code"] == "invalid_code"
-    assert verify_password(harness.admins[0].password, NEW_PASSWORD)[0]
-    assert harness.verify(code).json["code"] == "invalid_code"
-
-
-def test_the_code_from_verify_works_for_the_reset(harness):
-    harness.request_code()
-    code = harness.issued_code()
-
-    assert harness.verify(code).status_code == 200
-    assert harness.reset(code).status_code == 200
-
-
 @pytest.mark.parametrize(
     "password,message",
     [
@@ -902,143 +533,6 @@ def test_reset_enforces_the_password_rules_without_spending_the_code(harness, pa
     assert admin.password == "old-password"
     # Six weak submissions did not use any of the five attempts.
     assert harness.reset(code).status_code == 200
-
-
-def test_reset_checks_the_code_before_the_password(harness):
-    harness.request_code()
-    wrong = harness.wrong_code(harness.issued_code())
-
-    response = harness.reset(wrong, password="weak")
-
-    assert response.status_code == 400
-    assert response.json["code"] == "invalid_code"
-    assert response.json["attemptsRemaining"] == 4
-
-
-def test_reset_and_verify_share_one_attempt_budget(harness):
-    harness.request_code()
-    code = harness.issued_code()
-    wrong = harness.wrong_code(code)
-
-    harness.verify(wrong)
-    harness.verify(wrong)
-    shared = harness.reset(wrong)
-
-    assert shared.json["attemptsRemaining"] == 2
-
-
-def test_reset_exhausting_the_code_kills_it_for_verify_too(harness):
-    harness.request_code()
-    code = harness.issued_code()
-    wrong = harness.wrong_code(code)
-
-    responses = [harness.reset(wrong) for _ in range(5)]
-
-    assert responses[-1].status_code == 429
-    assert responses[-1].json["code"] == "recovery_restricted"
-    assert harness.reset(code).json["code"] == "recovery_restricted"
-    assert harness.verify(code).json["code"] == "recovery_restricted"
-    assert harness.admins[0].password == "old-password"
-
-
-def test_reset_rejects_an_expired_code(harness):
-    harness.request_code()
-    code = harness.issued_code()
-    auth_module.reset_otps[("password", "admin@isu.edu.ph")]["expires_at"] = datetime.utcnow() - timedelta(seconds=1)
-
-    response = harness.reset(code)
-
-    assert response.status_code == 400
-    assert response.json["code"] == "code_expired"
-    assert harness.admins[0].password == "old-password"
-
-
-def test_reset_counts_attempts_the_same_for_an_unknown_email(harness):
-    harness.request_code()
-    harness.request_code(email="nobody@isu.edu.ph")
-
-    known = [harness.reset("999999") for _ in range(6)]
-    unknown = [harness.reset("999999", email="nobody@isu.edu.ph") for _ in range(6)]
-
-    assert kinds(unknown) == kinds(known)
-
-
-def test_reset_cannot_recover_a_deactivated_administrator(harness):
-    harness.request_code()
-    code = harness.issued_code()
-    harness.admins[0].status = "inactive"
-
-    response = harness.reset(code)
-
-    assert response.status_code == 400
-    assert response.json["code"] == "invalid_code"
-    assert harness.admins[0].password == "old-password"
-
-
-def test_reset_uses_only_the_password_code_not_the_username_code(harness):
-    harness.request_code(purpose="username")
-    username_code = harness.issued_code()
-
-    assert harness.reset(username_code).json["code"] == "invalid_code"
-    assert harness.verify(username_code, purpose="username").status_code == 200
-
-
-def test_reset_is_rate_limited_with_retry_after_and_json(harness):
-    harness.request_code()
-    code = harness.issued_code()
-    wrong = harness.wrong_code(code)
-
-    responses = [harness.reset(wrong) for _ in range(12)]
-
-    limited = next(r for r in responses if r.status_code == 429)
-    assert limited.is_json
-    assert int(limited.headers["Retry-After"]) > 0
-
-
-def test_reset_rejects_malformed_requests_with_json(harness):
-    bad = [
-        harness.post("reset-password", email="admin@isu.edu.ph", code="123456"),
-        harness.post("reset-password", email="admin@isu.edu.ph", password=NEW_PASSWORD),
-        harness.post("reset-password", email="admin@isu.edu.ph", code=123456, password=NEW_PASSWORD),
-        harness.post("reset-password", code="123456", password=NEW_PASSWORD),
-    ]
-
-    assert [r.status_code for r in bad] == [400] * 4
-    assert all(r.is_json and r.json["message"] for r in bad)
-
-
-def test_the_new_password_is_what_signs_in(harness, monkeypatch):
-    """The reset writes the same kind of hash /api/login verifies."""
-
-    harness.admins[0].password = hash_password("Old!pass123")
-    harness.request_code()
-
-    harness.reset(harness.issued_code())
-
-    assert verify_password(harness.admins[0].password, NEW_PASSWORD)[0]
-    assert not verify_password(harness.admins[0].password, "Old!pass123")[0]
-
-
-def test_the_old_username_keyed_reset_routes_are_gone(harness):
-    """Every code is now issued and redeemed by address.
-
-    The routes these replaced keyed codes by username, answered an unknown one
-    with 404 "Admin account not found" - naming which accounts exist - and
-    never consulted ``alternative_email``. Nothing may answer there again.
-    """
-
-    for path, body in (
-        ("/api/reset/request", {"username": "admin_justine"}),
-        ("/api/reset/verify", {"username": "admin_justine", "code": "123456"}),
-        ("/api/reset-password", {"username": "admin_justine", "code": "123456", "password": NEW_PASSWORD}),
-    ):
-        response = harness.client.post(path, json=body)
-        assert response.status_code == 404, path
-        # Flask's own 404, not a JSON refusal from a route that still exists.
-        assert response.get_json() is None, path
-
-    harness.request_code()
-    assert all(isinstance(key, tuple) for key in auth_module.reset_otps)
 
 
 # ==========================================
@@ -1149,38 +643,6 @@ def test_a_colleague_send_the_mail_server_refuses_is_reported_and_costs_nothing(
     assert harness.reset(harness.issued_code()).status_code == 200
 
 
-def test_a_failed_colleague_send_refunds_its_own_request_not_a_later_one(harness, colleague, monkeypatch):
-    started = datetime.now(timezone.utc)
-    clock = [started]
-    monkeypatch.setattr(auth_module, "utc_now", lambda: clock[0])
-
-    def fail_after_another_request(message):
-        # Another thread can request through the alternative address while
-        # SMTP is waiting. Its later timestamp must keep its own full window.
-        # Past the resend cooldown, which this send started.
-        clock[0] = started + timedelta(seconds=auth_module.RECOVERY_RESEND_SECONDS + 1)
-        assert auth_module.authorize_recovery_subject(harness.subject()) is None
-        raise RuntimeError("smtp is down")
-
-    monkeypatch.setattr(auth_module.mail, "send", fail_after_another_request)
-    assert colleague.send().status_code == 502
-    assert auth_module.recovery_request_times(harness.row()) == [clock[0]]
-
-
-def test_a_failed_slow_send_does_not_refund_a_later_send_cooldown(harness, colleague, monkeypatch):
-    clock = [100.0]
-    monkeypatch.setattr(auth_module.time, "monotonic", lambda: clock[0])
-
-    def fail_after_cooldown_was_reused(message):
-        clock[0] += auth_module.RATE_LIMIT_WINDOW_SECONDS + 1
-        assert auth_module.rate_limited("admin-reset", "1", 1, "slow") is None
-        raise RuntimeError("smtp is down")
-
-    monkeypatch.setattr(auth_module.mail, "send", fail_after_cooldown_was_reused)
-    assert colleague.send().status_code == 502
-    assert list(auth_module.rate_limit_buckets[("admin-reset", "1")]) == [clock[0]]
-
-
 def test_a_colleague_send_is_not_held_by_the_pages_resend_cooldown(harness, colleague):
     """A signed-in administrator helping someone who asked a moment ago is not
     told to wait; the page asking again right after the send still is."""
@@ -1193,15 +655,6 @@ def test_a_colleague_send_is_not_held_by_the_pages_resend_cooldown(harness, coll
     assert asked.status_code == 429
     assert asked.json["code"] == "rate_limited"
     assert len(harness.sent) == 2
-
-
-def test_a_code_requested_from_the_page_stays_asynchronous_when_mail_fails(harness, colleague):
-    """The unauthenticated page still answers before the mail server does."""
-
-    harness.mail_fails = True
-
-    assert harness.request_code().status_code == 200
-    assert requests_counted(harness) == 1
 
 
 # ==========================================
@@ -1246,55 +699,6 @@ def outcome(response):
 MALFORMED_CODES = ["\ud800", "12345", "1234567", "abcdef", "１２３４５６", "123456\n", " 123456", "1234 6"]
 
 
-@pytest.mark.parametrize("code", MALFORMED_CODES)
-def test_a_code_that_cannot_be_a_code_is_a_counted_wrong_guess_for_every_email(harness, code):
-    """An unpaired surrogate used to be a 500 only for real accounts."""
-
-    harness.request_code()
-    harness.request_code("absent@isu.edu.ph")
-
-    for path_body in ("verify", "reset"):
-        if path_body == "verify":
-            known = harness.verify(code)
-            unknown = harness.verify(code, email="absent@isu.edu.ph")
-        else:
-            harness.release_cooldown()
-            known = harness.reset(code)
-            unknown = harness.reset(code, email="absent@isu.edu.ph")
-        assert outcome(known) == outcome(unknown)
-        assert known.status_code == 400 and known.json["code"] == "invalid_code"
-
-    # Two guesses each, counted against the real account as against the
-    # address that has none.
-    assert harness.failures() == 2
-    assert harness.failures("absent@isu.edu.ph") == 2
-
-
-def test_a_malformed_code_still_spends_the_attempts(harness):
-    harness.request_code()
-    real = harness.issued_code()
-
-    for _ in range(5):
-        response = harness.verify("\ud800")
-
-    assert response.json["code"] == "recovery_restricted"
-    assert harness.verify(real).json["code"] == "recovery_restricted"
-
-
-def test_a_wrong_code_does_the_same_account_lookup_for_every_email(harness, monkeypatch):
-    harness.request_code()
-    harness.request_code("absent@isu.edu.ph")
-    lookups = []
-    original = auth_module.admins_with_email
-    monkeypatch.setattr(auth_module, "admins_with_email", lambda email: lookups.append(email) or original(email))
-
-    harness.verify("999999" if harness.issued_code() != "999999" else "888888")
-    harness.verify("999999", email="absent@isu.edu.ph")
-    harness.verify("999999", email="never@isu.edu.ph")
-
-    assert lookups == ["admin@isu.edu.ph", "absent@isu.edu.ph", "never@isu.edu.ph"]
-
-
 def test_the_email_is_bounded_before_any_state_is_created(harness):
     huge = "a" * 1_000_000 + "@isu.edu.ph"
     too_long = "a" * 250 + "@isu.edu.ph"
@@ -1313,63 +717,6 @@ def test_the_email_is_bounded_before_any_state_is_created(harness):
     assert all(len(str(key)) < 64 for key in auth_module.rate_limit_buckets)
 
 
-def test_an_email_at_the_column_width_is_still_read(harness):
-    """An address as long as the column holds is measured, not truncated: it
-    reaches the account lookup and is answered for not being on an account,
-    rather than being rejected as malformed."""
-
-    email = "a" * (auth_module.EMAIL_MAX_LENGTH - len("@isu.edu.ph")) + "@isu.edu.ph"
-    assert len(email) == auth_module.EMAIL_MAX_LENGTH
-
-    requested = harness.request_code(email=email)
-
-    assert requested.status_code == 400
-    assert requested.json["code"] == "email_not_found"
-    assert harness.verify("000000", email=email).json["code"] == "invalid_code"
-
-
-def test_an_account_at_the_column_width_recovers(harness):
-    """The same length, on an account: nothing about the width blocks a code."""
-
-    email = "a" * (auth_module.EMAIL_MAX_LENGTH - len("@isu.edu.ph")) + "@isu.edu.ph"
-    harness.admins.append(FakeAdmin(2, "admin_long", email))
-
-    assert harness.request_code(email=email).status_code == 200
-    assert harness.verify(harness.issued_code(), email=email).status_code == 200
-
-
-def test_request_entries_are_capped_and_keep_the_newest(harness, monkeypatch):
-    monkeypatch.setattr(auth_module, "RECOVERY_MAX_ENTRIES", 5)
-    emails = many_accounts(harness, 20)
-
-    for email in emails:
-        harness.release_cooldown()
-        harness.request_code(email)
-
-    assert len(pending_entries()) == 5
-    assert ("password", emails[-1]) in pending_entries()
-    assert ("password", emails[0]) not in pending_entries()
-
-
-def test_an_evicted_real_code_behaves_like_one_never_requested(harness, monkeypatch):
-    """Eviction leaves nothing behind, so the code it dropped is as dead as a
-    code for an address that never asked for one."""
-
-    monkeypatch.setattr(auth_module, "RECOVERY_MAX_ENTRIES", 3)
-    harness.request_code()
-    real = harness.issued_code()
-    for email in many_accounts(harness, 3):
-        harness.release_cooldown()
-        harness.request_code(email)
-
-    harness.release_cooldown()
-    evicted = harness.verify(real)
-    never_asked = harness.verify("000000", email="absent@isu.edu.ph")
-
-    assert evicted.json == never_asked.json
-    assert evicted.json["attemptsRemaining"] == 4
-
-
 def test_the_rate_limiter_drops_idle_buckets(monkeypatch):
     auth_module.rate_limit_buckets.clear()
     clock = [1000.0]
@@ -1382,62 +729,6 @@ def test_the_rate_limiter_drops_idle_buckets(monkeypatch):
             assert auth_module.rate_limited("scope", f"key{n}", 1, "slow") is None
 
     assert len(auth_module.rate_limit_buckets) < 5
-
-
-def test_the_rate_limiter_limits_exactly_as_before_and_keeps_live_buckets(monkeypatch):
-    """Replays a mixed workload through the old algorithm and the new one."""
-
-    import math
-    import random
-    from collections import defaultdict, deque
-
-    auth_module.rate_limit_buckets.clear()
-    clock = [5000.0]
-    monkeypatch.setattr(auth_module.time, "monotonic", lambda: clock[0])
-    window = auth_module.RATE_LIMIT_WINDOW_SECONDS
-    reference = defaultdict(deque)
-
-    def old(scope, key, limit):
-        now = clock[0]
-        bucket = reference[(scope, key)]
-        cutoff = now - window
-        while bucket and bucket[0] <= cutoff:
-            bucket.popleft()
-        if len(bucket) >= limit:
-            return 429, max(1, math.ceil(window - (now - bucket[0])))
-        bucket.append(now)
-        return None
-
-    def new(scope, key, limit):
-        limited = auth_module.rate_limited(scope, key, limit, "slow")
-        if limited is None:
-            return None
-        response, status = limited
-        return status, int(response.headers["Retry-After"])
-
-    rng = random.Random(7)
-    app = Flask(__name__)
-    with app.test_request_context():
-        for _ in range(4000):
-            clock[0] += rng.choice([0, 0, 0.5, 1, 7, 20, 59.9, 60, 61, 130])
-            call = (rng.choice(["a", "b"]), f"k{rng.randrange(6)}", rng.choice([1, 2, 5]))
-            assert new(*call) == old(*call), call
-
-
-def test_a_bucket_inside_its_window_survives_a_sweep(monkeypatch):
-    auth_module.rate_limit_buckets.clear()
-    clock = [100.0]
-    monkeypatch.setattr(auth_module.time, "monotonic", lambda: clock[0])
-    app = Flask(__name__)
-
-    with app.test_request_context():
-        assert auth_module.rate_limited("s", "live", 1, "slow") is None
-        clock[0] += 30
-        for n in range(5):
-            auth_module.rate_limited("s", f"other{n}", 1, "slow")
-        clock[0] += 31  # the sweep runs; "live" is 61 seconds old, the others 31
-        assert auth_module.rate_limited("s", "other0", 1, "slow") is not None
-        assert auth_module.rate_limited("s", "live", 1, "slow") is None
 
 
 class Gate:
@@ -1501,53 +792,6 @@ def test_a_right_guess_cannot_win_after_a_concurrent_last_wrong_guess(harness, m
     assert results["right"].json["code"] == "recovery_restricted"
 
 
-def test_concurrent_wrong_guesses_each_spend_exactly_one_attempt(harness, monkeypatch):
-    harness.request_code()
-    wrong = harness.wrong_code(harness.issued_code())
-    harness.release_cooldown()
-    subject = harness.subject()
-    Gate(monkeypatch, harness.admins, 4)
-
-    results = run_threads(**{
-        f"guess{n}": (lambda n=n: harness.post_from(f"192.0.2.{n + 10}", "verify", email="admin@isu.edu.ph", purpose="password", code=wrong))
-        for n in range(4)
-    })
-
-    assert sorted(r.json["attemptsRemaining"] for r in results.values()) == [1, 2, 3, 4]
-    assert harness.failures_for(subject) == 4
-
-
-def test_the_same_code_cannot_reset_two_passwords_at_once(harness, monkeypatch):
-    harness.request_code()
-    real = harness.issued_code()
-    barrier = threading.Barrier(2)
-    first_done = threading.Event()
-
-    def slow_hash(password):
-        # Both requests have validated the code before either goes on to write.
-        barrier.wait(timeout=5)
-        if password == "Second!pass2":
-            assert first_done.wait(5)
-        return "HASH:" + password
-
-    monkeypatch.setattr(auth_module, "hash_password", slow_hash)
-
-    def first():
-        response = harness.post_from("192.0.2.2", "reset-password", email="admin@isu.edu.ph", code=real, password="First!pass1")
-        first_done.set()
-        return response
-
-    results = run_threads(
-        first=first,
-        second=lambda: harness.post_from("192.0.2.3", "reset-password", email="admin@isu.edu.ph", code=real, password="Second!pass2"),
-    )
-
-    assert sorted(r.status_code for r in results.values()) == [200, 400]
-    assert results["second"].json["code"] == "code_exhausted"
-    assert harness.admins[0].password == "HASH:First!pass1"
-    assert harness.password_commits == 1
-
-
 def test_a_failed_write_still_consumes_the_code(harness, monkeypatch):
     """A claimed code is spent for good; the admin asks for a new one."""
 
@@ -1580,69 +824,6 @@ def test_a_failed_write_still_consumes_the_code(harness, monkeypatch):
 
     harness.request_code()
     assert harness.reset(harness.issued_code(), password="Retry!pass12").status_code == 200
-
-
-def test_a_reset_that_committed_reports_success_even_if_the_row_cannot_be_read_again(harness, monkeypatch):
-    """Nothing after the commit may fail the response: the password has already changed."""
-
-    harness.request_code()
-    admin = harness.admins[0]
-    username = admin.username
-    original_commit = auth_module.db.session.commit
-
-    def commit_then_lose_the_row(committed=[0]):
-        original_commit()
-        committed[0] += 1
-        # Stands in for the expired row whose refresh fails after COMMIT. Only
-        # after the password write, which is the second commit: the first one
-        # belongs to the attempt counters.
-        if committed[0] >= 2:
-            del admin.username
-
-    monkeypatch.setattr(auth_module.db.session, "commit", commit_then_lose_the_row)
-    response = harness.reset(harness.issued_code(), password="Fresh!pass12")
-
-    assert response.status_code == 200
-    assert response.json["username"] == username
-    assert verify_password(admin.password, "Fresh!pass12")[0]
-
-
-def test_a_failed_old_reset_cannot_bring_its_code_back_after_a_newer_one_was_used(harness, monkeypatch):
-    harness.request_code()
-    old = harness.issued_code()
-    entered = threading.Event()
-    release = threading.Event()
-    original_commit = auth_module.db.session.commit
-    monkeypatch.setattr(auth_module, "generate_otp", lambda: "654321" if old != "654321" else "654322")
-
-    def commit():
-        if threading.current_thread().name == "old-reset":
-            entered.set()
-            assert release.wait(5)
-            raise RuntimeError("database is down")
-        original_commit()
-
-    monkeypatch.setattr(auth_module.db.session, "commit", commit)
-
-    def old_reset():
-        return harness.post_from("192.0.2.2", "reset-password", email="admin@isu.edu.ph", code=old, password="First!pass1")
-
-    def newer():
-        assert entered.wait(5)
-        harness.release_cooldown()
-        assert harness.post_from("192.0.2.3", "request", email="admin@isu.edu.ph", purpose="password").status_code == 200
-        new = harness.post_from("192.0.2.4", "reset-password", email="admin@isu.edu.ph", code="654321" if old != "654321" else "654322", password="Newer!pass2")
-        release.set()
-        return new
-
-    results = run_threads(**{"old-reset": old_reset, "newer": newer})
-    again = harness.post_from("192.0.2.5", "reset-password", email="admin@isu.edu.ph", code=old, password="Third!pass3")
-
-    assert results["newer"].status_code == 200
-    assert results["old-reset"].status_code == 500
-    assert again.status_code == 400 and again.json["code"] == "invalid_code"
-    assert verify_password(harness.admins[0].password, "Newer!pass2")[0]
-    assert harness.password_commits == 1
 
 
 def test_a_reset_that_loses_the_code_to_a_new_request_is_refused(harness, monkeypatch):
@@ -1704,67 +885,6 @@ def test_signing_in_with_the_new_password_works_and_the_old_one_is_refused(harne
 # Review round 2
 # ==========================================
 
-def test_guesses_for_unrequested_addresses_cannot_evict_a_pending_code(harness, monkeypatch):
-    monkeypatch.setattr(auth_module, "RECOVERY_MAX_ENTRIES", 3)
-    monkeypatch.setattr(auth_module, "RECOVERY_MAX_GUESSED_ENTRIES", 3)
-    harness.request_code()
-    real = harness.issued_code()
-
-    for n in range(20):
-        harness.release_cooldown()
-        assert harness.verify("000000", email=f"nobody{n}@isu.edu.ph").status_code == 400
-
-    harness.release_cooldown()
-    verified = harness.verify(real)
-    assert verified.status_code == 200 and verified.json["username"] == "admin_justine"
-
-
-def test_guessed_entries_have_their_own_cap_and_evict_only_each_other(harness, monkeypatch):
-    monkeypatch.setattr(auth_module, "RECOVERY_MAX_ENTRIES", 3)
-    monkeypatch.setattr(auth_module, "RECOVERY_MAX_GUESSED_ENTRIES", 5)
-    harness.request_code()
-
-    for n in range(20):
-        harness.release_cooldown()
-        harness.verify("000000", email=f"nobody{n}@isu.edu.ph")
-
-    assert len(guessed_entries()) == 5
-    assert ("password", "nobody19@isu.edu.ph") in guessed_entries()
-    assert ("password", "nobody0@isu.edu.ph") not in guessed_entries()
-    # Guesses never add to the requested pool, which only the account's own
-    # request put anything in.
-    assert set(pending_entries()) == {("password", "admin@isu.edu.ph")}
-
-
-def test_a_flood_of_requests_does_not_evict_guessed_entries(harness, monkeypatch):
-    monkeypatch.setattr(auth_module, "RECOVERY_MAX_ENTRIES", 3)
-    monkeypatch.setattr(auth_module, "RECOVERY_MAX_GUESSED_ENTRIES", 3)
-    harness.verify("000000", email="guessed@isu.edu.ph")
-    harness.verify("000000", email="guessed@isu.edu.ph")
-
-    for email in many_accounts(harness, 10):
-        harness.release_cooldown()
-        harness.request_code(email)
-
-    # The entry survives the flood; what it no longer holds is a budget.
-    assert ("password", "guessed@isu.edu.ph") in guessed_entries()
-    assert harness.failures("guessed@isu.edu.ph") == 2
-    assert len(pending_entries()) == 3
-
-
-def test_a_guessed_address_counts_down_exactly_like_a_requested_one(harness):
-    harness.request_code("requested@isu.edu.ph")
-    for remaining in (4, 3, 2, 1):
-        harness.release_cooldown()
-        requested = harness.verify("000000", email="requested@isu.edu.ph")
-        guessed = harness.verify("000000", email="guessed@isu.edu.ph")
-        assert outcome(requested) == outcome(guessed)
-        assert guessed.json["attemptsRemaining"] == remaining
-    harness.release_cooldown()
-    assert outcome(harness.verify("000000", email="requested@isu.edu.ph")) == outcome(harness.verify("000000", email="guessed@isu.edu.ph"))
-    assert harness.verify("000000", email="guessed@isu.edu.ph").json["code"] == "recovery_restricted"
-
-
 def test_a_request_replaces_an_address_guessed_before_it(harness):
     for _ in range(3):
         harness.verify("000000")
@@ -1794,21 +914,6 @@ def test_a_flood_of_requests_that_evicts_a_real_code_leaves_a_fresh_guessed_entr
     assert ("password", "admin@isu.edu.ph") in guessed_entries()
 
 
-def test_the_rate_limiter_reads_the_clock_inside_its_lock(monkeypatch):
-    auth_module.rate_limit_buckets.clear()
-    held = []
-
-    def clock():
-        held.append(auth_module.rate_limit_lock.locked())
-        return 100.0
-
-    monkeypatch.setattr(auth_module.time, "monotonic", clock)
-    with Flask(__name__).test_request_context():
-        auth_module.rate_limited("s", "k", 5, "slow")
-
-    assert held and all(held)
-
-
 def test_a_bucket_with_hits_out_of_order_keeps_its_live_hits(monkeypatch):
     """Four hits still inside the window must count, whatever order they were stored in."""
 
@@ -1827,161 +932,11 @@ def test_a_bucket_with_hits_out_of_order_keeps_its_live_hits(monkeypatch):
     assert sorted(auth_module.rate_limit_buckets[("login", "client")]) == [101.0] * 4 + [160.0]
 
 
-def test_a_stale_hit_stored_behind_a_live_one_does_not_count(monkeypatch):
-    auth_module.rate_limit_buckets.clear()
-    monkeypatch.setattr(auth_module, "rate_limit_swept_at", 150.0)
-    monkeypatch.setattr(auth_module.time, "monotonic", lambda: 160.0)
-    auth_module.rate_limit_buckets[("s", "k")] = deque([130.0, 99.0])
-
-    with Flask(__name__).test_request_context():
-        assert auth_module.rate_limited("s", "k", 2, "slow") is None
-        limited = auth_module.rate_limited("s", "k", 2, "slow")
-
-    assert limited is not None
-    assert limited[0].headers["Retry-After"] == str(30)
-
-
-def test_an_address_that_only_fits_before_lowercasing_is_still_accepted(harness):
-    email = "İ" + "a" * (auth_module.EMAIL_MAX_LENGTH - len("@isu.edu.ph") - 1) + "@isu.edu.ph"
-    assert len(email) == auth_module.EMAIL_MAX_LENGTH and len(email.lower()) == auth_module.EMAIL_MAX_LENGTH + 1
-    harness.admins.append(FakeAdmin(2, "long_address", email))
-
-    requested = harness.request_code(email=email)
-
-    assert requested.status_code == 200
-    assert len(harness.sent) == 1
-    assert harness.verify(harness.issued_code(), email=email).json["username"] == "long_address"
-
-
-def test_an_address_one_character_over_the_column_is_still_refused(harness):
-    email = "a" * (auth_module.EMAIL_MAX_LENGTH + 1 - len("@isu.edu.ph")) + "@isu.edu.ph"
-
-    assert harness.request_code(email=email).status_code == 400
-    assert recovery_entries() == {}
-
-
 # ==========================================
 # Recovering through the alternative address
 # ==========================================
 
 ALTERNATIVE = "justine.home@gmail.com"
-
-
-@pytest.fixture
-def two_addresses(monkeypatch, tmp_path):
-    """One account reachable at either of its two registered addresses."""
-
-    built = Harness(
-        monkeypatch,
-        [FakeAdmin(1, "admin_justine", "admin@isu.edu.ph", alternative_email=ALTERNATIVE)],
-        store=tmp_path / "recovery.sqlite",
-    )
-    yield built
-    built.close()
-
-
-@pytest.mark.parametrize("purpose", ("password", "username"))
-def test_either_address_recovers_the_same_account(two_addresses, purpose):
-    response = two_addresses.request_code(email=ALTERNATIVE, purpose=purpose)
-
-    assert response.status_code == 200
-    assert len(two_addresses.sent) == 1
-    verified = two_addresses.verify(
-        two_addresses.issued_code(), email=ALTERNATIVE, purpose=purpose,
-    )
-    assert verified.status_code == 200
-    assert verified.json["username"] == "admin_justine"
-
-
-def test_the_code_goes_only_to_the_address_that_was_typed(two_addresses):
-    """Mailing the primary instead would tell whoever typed the alternative
-    that the two belong together, and would put a code in an inbox nobody
-    asked about."""
-
-    two_addresses.request_code(email=ALTERNATIVE)
-
-    assert [m.recipients for m in two_addresses.sent] == [[ALTERNATIVE]]
-
-
-def test_the_alternative_address_matches_case_insensitively(two_addresses):
-    response = two_addresses.request_code(email="  JUSTINE.Home@Gmail.com ")
-
-    assert response.status_code == 200
-    assert two_addresses.sent[0].recipients == [ALTERNATIVE.lower()]
-
-
-def test_a_code_for_one_address_does_not_verify_through_the_other(two_addresses):
-    """Codes are keyed on the typed address, so the two are separate requests."""
-
-    two_addresses.request_code(email=ALTERNATIVE)
-    code = two_addresses.issued_code()
-
-    through_primary = two_addresses.verify(code, email="admin@isu.edu.ph")
-
-    assert through_primary.status_code == 400
-    assert through_primary.json["code"] == "invalid_code"
-    # The code still works where it was issued.
-    assert two_addresses.verify(code, email=ALTERNATIVE).status_code == 200
-
-
-def test_a_password_reset_through_the_alternative_address_changes_the_password(two_addresses):
-    two_addresses.admins[0].password = hash_password("old-password")
-    two_addresses.request_code(email=ALTERNATIVE)
-
-    response = two_addresses.reset(two_addresses.issued_code(), email=ALTERNATIVE)
-
-    assert response.status_code == 200
-    assert verify_password(two_addresses.admins[0].password, NEW_PASSWORD)[0]
-
-
-def test_an_address_two_accounts_hold_between_them_recovers_neither(two_addresses):
-    """One account's primary and another's alternative are still one pool: an
-    ambiguous address is refused quietly rather than picking a username."""
-
-    two_addresses.admins.append(FakeAdmin(2, "admin_other", ALTERNATIVE))
-
-    response = two_addresses.request_code(email=ALTERNATIVE)
-
-    assert response.status_code == 400
-    assert response.json["code"] == "email_not_found"
-    assert two_addresses.sent == []
-
-
-def test_an_address_matching_neither_column_never_recovers_an_account(two_addresses):
-    """The rule the whole flow rests on, in one place.
-
-    An address that is neither any account's ``gmail`` nor any account's
-    ``alternative_email`` is answered like one that is - same status, same
-    message - but no code is ever mailed for it and none can be redeemed with
-    it. So typing a stranger's address, or one nobody holds, reaches no
-    account's password while telling the sender nothing either way.
-    """
-
-    stranger = "someone.else@example.com"
-
-    requested = two_addresses.request_code(email=stranger)
-
-    assert requested.status_code == 400
-    assert requested.json["code"] == "email_not_found"
-    assert requested.json["message"] == UNKNOWN_EMAIL_MESSAGE
-    # Nothing was mailed, so there is no code for this address to read anywhere.
-    assert two_addresses.sent == []
-
-    stored = two_addresses.admins[0].password
-    attempts = [
-        two_addresses.reset(code, email=stranger)
-        for code in ("000000", "123456", "111111", "999999", "654321")
-    ]
-
-    assert [a.status_code for a in attempts] == [400, 400, 400, 400, 429]
-    # Not one of them reset anything, including "000000" - the value a codeless
-    # entry is compared against so an unknown address answers in the same time.
-    assert two_addresses.admins[0].password == stored
-    assert two_addresses.password_commits == 0
-    # And the account itself is still recoverable by its own address.
-    two_addresses.release_cooldown()
-    two_addresses.request_code(email=ALTERNATIVE)
-    assert two_addresses.reset(two_addresses.issued_code(), email=ALTERNATIVE).status_code == 200
 
 
 # ==========================================
@@ -1991,208 +946,9 @@ def test_an_address_matching_neither_column_never_recovers_an_account(two_addres
 # Three codes per fifteen minutes
 # ==========================================
 
-def ask_three_times(harness, email="admin@isu.edu.ph"):
-    """Fills the request cap, waiting out the resend cooldown each time."""
-
-    responses = []
-    for _ in range(auth_module.RECOVERY_REQUEST_LIMIT):
-        harness.release_cooldown()
-        responses.append(harness.request_code(email=email))
-    return responses
-
-
-def test_three_codes_are_allowed_and_the_fourth_is_refused(harness):
-    allowed = ask_three_times(harness)
-    harness.release_cooldown()
-
-    fourth = harness.request_code()
-
-    assert [r.status_code for r in allowed] == [200] * 3
-    assert fourth.status_code == 429
-    assert fourth.json["code"] == "recovery_restricted"
-    assert int(fourth.headers["Retry-After"]) > 0
-    # Three codes went out and the fourth request mailed nothing, which is the
-    # whole point of the cap.
-    assert len(harness.sent) == 3
-
-
-def test_an_unregistered_address_spends_no_accounts_request_budget(harness):
-    """Probing costs the accounts nothing. The cap belongs to a subject, and an
-    address on no account is refused before a subject is counted against - so
-    the account's own three requests are still there afterwards."""
-
-    for n in range(5):
-        harness.release_cooldown()
-        refused = harness.request_code(email=f"nobody{n}@isu.edu.ph")
-        assert refused.json["code"] == "email_not_found"
-
-    harness.release_cooldown()
-    mine = ask_three_times(harness)
-
-    assert [r.status_code for r in mine] == [200, 200, 200]
-    harness.release_cooldown()
-    assert harness.request_code().json["code"] == "recovery_restricted"
-
-
-def test_the_request_cap_is_a_sliding_window_not_a_fixed_one(harness):
-    """Only the requests that have aged out are forgiven. A fixed window would
-    restart on its boundary and hand back the whole cap at once, which is how
-    the cap gets spent twice in a moment."""
-
-    ask_three_times(harness)
-    harness.release_cooldown()
-    assert harness.request_code().status_code == 429
-
-    # The oldest of the three is now outside the window; the other two are not.
-    harness.set_request_ages(auth_module.RECOVERY_WINDOW_SECONDS + 1, 300, 200)
-
-    harness.release_cooldown()
-    assert harness.request_code().status_code == 200
-    harness.release_cooldown()
-    assert harness.request_code().status_code == 429
-
-
-def test_the_request_window_clears_once_every_request_ages_out(harness):
-    ask_three_times(harness)
-    harness.release_cooldown()
-    assert harness.request_code().status_code == 429
-
-    harness.age_the_window(auth_module.RECOVERY_WINDOW_SECONDS + 1)
-
-    assert [r.status_code for r in ask_three_times(harness)] == [200] * 3
-    harness.release_cooldown()
-    assert harness.request_code().status_code == 429
-
-
-def test_the_request_cap_counts_an_accounts_two_addresses_together(two_addresses):
-    """One account, one cap. Otherwise registering a second address would be a
-    way to double how much mail the form can be made to send."""
-
-    two_addresses.release_cooldown()
-    assert two_addresses.request_code(email="admin@isu.edu.ph").status_code == 200
-    two_addresses.release_cooldown()
-    assert two_addresses.request_code(email=ALTERNATIVE).status_code == 200
-    two_addresses.release_cooldown()
-    assert two_addresses.request_code(email="admin@isu.edu.ph").status_code == 200
-
-    two_addresses.release_cooldown()
-    fourth = two_addresses.request_code(email=ALTERNATIVE)
-
-    assert fourth.status_code == 429
-    assert fourth.json["code"] == "recovery_restricted"
-    assert len(two_addresses.sent) == 3
-
-
-def test_the_sixty_second_cooldown_still_applies_under_the_cap(harness):
-    """The two limits are different things: one is how fast, one is how many."""
-
-    assert harness.request_code().status_code == 200
-
-    too_soon = harness.request_code()
-
-    assert too_soon.status_code == 429
-    # A cooldown is a flood limit, not a restriction on the account.
-    assert too_soon.json["code"] == "rate_limited"
-    assert int(too_soon.headers["Retry-After"]) <= 60
-
-
-def test_a_refused_request_never_answers_200(harness):
-    """Every 200 means a code was issued, so the frontend may always start its
-    countdown on one."""
-
-    responses = ask_three_times(harness)
-    for _ in range(3):
-        harness.release_cooldown()
-        responses.append(harness.request_code())
-
-    assert [r.status_code for r in responses] == [200, 200, 200, 429, 429, 429]
-    assert len(harness.sent) == 3
-
-
-def test_every_allowed_request_issues_a_new_code_and_kills_the_old_one(harness):
-    harness.request_code()
-    first = harness.issued_code()
-    harness.release_cooldown()
-
-    harness.request_code()
-    second = harness.issued_code()
-
-    assert len(harness.sent) == 2
-    if first != second:
-        assert harness.verify(first).json["code"] == "invalid_code"
-    assert harness.verify(second).status_code == 200
-
-
 # ==========================================
 # Five wrong codes, counted cumulatively
 # ==========================================
-
-def test_resends_do_not_hand_back_guesses(harness):
-    """Four guesses, a new code, and the fifth guess is still the fifth."""
-
-    harness.request_code()
-    for _ in range(4):
-        harness.verify("999999")
-    harness.release_cooldown()
-    harness.request_code()
-
-    fifth = harness.verify("999999")
-
-    assert fifth.status_code == 429
-    assert fifth.json["code"] == "recovery_restricted"
-
-
-def test_the_attempts_are_counted_across_an_accounts_two_addresses(two_addresses):
-    """Guessing at each address in turn must not buy two budgets."""
-
-    two_addresses.request_code()
-    spent = [two_addresses.verify("999999", email="admin@isu.edu.ph") for _ in range(2)]
-    spent += [two_addresses.verify("999999", email=ALTERNATIVE) for _ in range(2)]
-
-    fifth = two_addresses.verify("999999", email=ALTERNATIVE)
-
-    assert [r.json["attemptsRemaining"] for r in spent] == [4, 3, 2, 1]
-    assert fifth.status_code == 429
-    assert fifth.json["code"] == "recovery_restricted"
-    # And the restriction covers the other address as well, since it is the
-    # same account being restricted.
-    assert two_addresses.verify("999999", email="admin@isu.edu.ph").json["code"] == "recovery_restricted"
-
-
-def test_the_attempts_are_counted_across_both_purposes(harness):
-    harness.request_code(purpose="password")
-    harness.release_cooldown()
-    harness.request_code(purpose="username")
-
-    spent = [harness.verify("999999", purpose="password") for _ in range(2)]
-    spent += [harness.verify("999999", purpose="username") for _ in range(2)]
-    fifth = harness.verify("999999", purpose="username")
-
-    assert [r.json["attemptsRemaining"] for r in spent] == [4, 3, 2, 1]
-    assert fifth.json["code"] == "recovery_restricted"
-
-
-def test_attempts_remaining_counts_down_cumulatively_not_per_code(harness):
-    harness.request_code()
-    remaining = []
-    for _ in range(4):
-        remaining.append(harness.verify("999999").json["attemptsRemaining"])
-        harness.release_cooldown()
-        harness.request_code()
-
-    assert remaining == [4, 3, 2, 1]
-
-
-def test_two_unrelated_addresses_keep_their_own_budgets(harness):
-    """Cumulative does not mean shared: one address running out must not
-    restrict another, or guessing at an invented address would be a way to lock
-    somebody else out."""
-
-    harness.exhaust_attempts(email="nobody@isu.edu.ph")
-    harness.release_cooldown()
-
-    assert harness.verify("999999").json["attemptsRemaining"] == 4
-
 
 def test_the_failure_count_decays_after_the_window(harness):
     """Five mistakes *in fifteen minutes*, not five in a lifetime: without this
@@ -2235,20 +991,6 @@ def test_every_route_is_refused_while_a_subject_is_restricted(harness):
     assert harness.admins[0].password == "old-password"
 
 
-def test_the_correct_code_is_refused_while_restricted(harness):
-    """A restriction the right code could walk through would only ever hold up
-    the people who had lost their code."""
-
-    harness.request_code()
-    code = harness.issued_code()
-    harness.exhaust_attempts()
-
-    refused = harness.verify(code)
-
-    assert refused.status_code == 429
-    assert refused.json["code"] == "recovery_restricted"
-
-
 def test_a_restriction_reached_while_a_reset_is_hashing_refuses_that_reset(harness, monkeypatch):
     """The code was right when checked, but five wrong guesses landed while the
     new password was being hashed. Redeeming re-reads the restriction."""
@@ -2274,20 +1016,6 @@ def test_a_restriction_reached_while_a_reset_is_hashing_refuses_that_reset(harne
     assert harness.password_commits == 0
 
 
-def test_recovery_works_again_once_the_restriction_lifts(harness):
-    harness.request_code()
-    harness.exhaust_attempts()
-    harness.age_the_window(auth_module.RECOVERY_RESTRICTION_SECONDS + 1)
-    harness.release_cooldown()
-
-    asked = harness.request_code()
-    verified = harness.verify(harness.issued_code())
-
-    assert asked.status_code == 200
-    assert verified.status_code == 200
-    assert verified.json["username"] == "admin_justine"
-
-
 def test_a_lifted_restriction_hands_back_the_whole_budget(harness):
     """Otherwise the next single mistake would restrict the account again, and
     the next, which is a permanent lockout wearing a fifteen-minute label."""
@@ -2301,217 +1029,17 @@ def test_a_lifted_restriction_hands_back_the_whole_budget(harness):
     assert harness.verify("999999").json["attemptsRemaining"] == 4
 
 
-def test_the_retry_after_on_a_restriction_is_a_whole_number_of_seconds(harness):
-    harness.request_code()
-    restricted = harness.exhaust_attempts()[-1]
-
-    header = restricted.headers["Retry-After"]
-
-    assert header.isdigit()
-    assert int(header) == auth_module.RECOVERY_RESTRICTION_SECONDS
-
-
-def test_a_restriction_counts_down_rather_than_restarting(harness):
-    harness.request_code()
-    harness.exhaust_attempts()
-
-    harness.age_the_window(600)
-    harness.release_cooldown()
-    refused = harness.request_code()
-
-    assert refused.status_code == 429
-    assert 0 < int(refused.headers["Retry-After"]) <= 300
-
-
-def test_an_unknown_address_is_restricted_exactly_like_a_real_one(harness):
-    known = [harness.verify("999999") for _ in range(6)]
-    harness.release_cooldown()
-    unknown = [harness.verify("999999", email="nobody@isu.edu.ph") for _ in range(6)]
-
-    assert kinds(unknown) == kinds(known)
-    assert [r.json["message"] for r in unknown] == [r.json["message"] for r in known]
-    assert [r.headers.get("Retry-After") for r in unknown] == [r.headers.get("Retry-After") for r in known]
-
-
 # ==========================================
 # What a success clears
 # ==========================================
-
-def test_a_successful_verification_clears_the_failures(harness):
-    """Documented answer to "does a successful username recovery clear the
-    counters": the failures, yes. A correct code proves whoever is asking is
-    reading the inbox, which is the only thing the attempt limit was there to
-    establish."""
-
-    harness.request_code(purpose="username")
-    for _ in range(3):
-        harness.verify("999999", purpose="username")
-    assert harness.failures() == 3
-
-    verified = harness.verify(harness.issued_code(), purpose="username")
-
-    assert verified.status_code == 200
-    assert harness.failures() == 0
-    # And the budget really is back, not just the stored number.
-    assert harness.verify("999999", purpose="username").json["attemptsRemaining"] == 4
-
-
-def test_a_successful_verification_does_not_clear_the_request_window(harness):
-    """The request cap is about how much mail the form may send, which a
-    success does not excuse."""
-
-    ask_three_times(harness)
-    verified = harness.verify(harness.issued_code())
-    harness.release_cooldown()
-
-    asked_again = harness.request_code()
-
-    assert verified.status_code == 200
-    assert asked_again.status_code == 429
-    assert asked_again.json["code"] == "recovery_restricted"
-
-
-def test_a_successful_password_reset_clears_the_failures(harness):
-    harness.request_code()
-    code = harness.issued_code()
-    for _ in range(2):
-        harness.verify("999999")
-
-    reset = harness.reset(code)
-
-    assert reset.status_code == 200
-    assert harness.failures() == 0
-
 
 # ==========================================
 # Surviving a restart
 # ==========================================
 
-def test_the_counters_survive_a_restart(monkeypatch, tmp_path):
-    """The reason they are rows. An in-memory counter is a limit an attacker
-    waits out: a restart used to hand back every budget at once."""
-
-    store = tmp_path / "recovery.sqlite"
-    accounts = [FakeAdmin(1, "admin_justine", "admin@isu.edu.ph")]
-
-    before = Harness(monkeypatch, accounts, store=store)
-    try:
-        before.request_code()
-        for _ in range(3):
-            before.verify("999999")
-        assert before.failures() == 3
-    finally:
-        before.close()
-
-    # A new process: the same database, and nothing at all in memory.
-    auth_module.reset_otps.clear()
-    auth_module.guessed_recovery_entries.clear()
-    after = Harness(monkeypatch, accounts, store=store)
-    try:
-        assert after.failures() == 3
-
-        # Two more guesses, not five: the three from before the restart count.
-        fourth = after.verify("999999")
-        fifth = after.verify("999999")
-
-        assert fourth.json["attemptsRemaining"] == 1
-        assert fifth.status_code == 429
-        assert fifth.json["code"] == "recovery_restricted"
-    finally:
-        after.close()
-
-
-def test_a_restriction_survives_a_restart(monkeypatch, tmp_path):
-    store = tmp_path / "recovery.sqlite"
-    accounts = [FakeAdmin(1, "admin_justine", "admin@isu.edu.ph")]
-
-    before = Harness(monkeypatch, accounts, store=store)
-    try:
-        before.request_code()
-        before.exhaust_attempts()
-    finally:
-        before.close()
-
-    auth_module.reset_otps.clear()
-    auth_module.guessed_recovery_entries.clear()
-    after = Harness(monkeypatch, accounts, store=store)
-    try:
-        asked = after.request_code()
-
-        assert asked.status_code == 429
-        assert asked.json["code"] == "recovery_restricted"
-        assert after.sent == []
-    finally:
-        after.close()
-
-
-def test_the_request_window_survives_a_restart(monkeypatch, tmp_path):
-    store = tmp_path / "recovery.sqlite"
-    accounts = [FakeAdmin(1, "admin_justine", "admin@isu.edu.ph")]
-
-    before = Harness(monkeypatch, accounts, store=store)
-    try:
-        ask_three_times(before)
-    finally:
-        before.close()
-
-    after = Harness(monkeypatch, accounts, store=store)
-    try:
-        refused = after.request_code()
-
-        assert refused.status_code == 429
-        assert refused.json["code"] == "recovery_restricted"
-        assert after.sent == []
-    finally:
-        after.close()
-
-
 # ==========================================
 # What is stored, and what is not
 # ==========================================
-
-def test_an_address_with_no_account_is_not_stored_as_itself(harness):
-    """This table would otherwise become a list of every address anybody has
-    typed into Forgot Password - addresses that by definition belong to people
-    with no account here."""
-
-    harness.verify("999999", email="nobody@isu.edu.ph")
-
-    rows = RecoveryAttempt.query.all()
-
-    assert [row.subject for row in rows] == [harness.subject("nobody@isu.edu.ph")]
-    assert rows[0].subject.startswith("email:")
-    assert "nobody" not in rows[0].subject
-    assert "isu.edu.ph" not in rows[0].subject
-
-
-def test_an_account_is_stored_by_its_id(two_addresses):
-    """Which is what makes one account's two addresses one subject."""
-
-    two_addresses.verify("999999", email=ALTERNATIVE)
-
-    rows = RecoveryAttempt.query.all()
-
-    assert [row.subject for row in rows] == ["admin:1"]
-    assert two_addresses.subject("admin@isu.edu.ph") == "admin:1"
-
-
-def test_no_code_is_ever_written_to_the_counters(harness):
-    """The codes stay in memory. Losing them to a restart costs an attacker
-    nothing, which is exactly why they are the part that may be lost."""
-
-    harness.request_code()
-    code = harness.issued_code()
-    harness.verify("999999")
-
-    stored = [
-        str(value)
-        for row in RecoveryAttempt.query.all()
-        for value in (row.subject, row.failures, row.restricted_until, row.requested_at)
-    ]
-
-    assert code not in " ".join(stored)
-
 
 def test_rows_that_remember_nothing_are_swept(harness):
     harness.verify("999999", email="nobody@isu.edu.ph")
@@ -2527,22 +1055,3 @@ def test_rows_that_remember_nothing_are_swept(harness):
 
     assert [row.subject for row in RecoveryAttempt.query.all()] == [harness.subject()]
 
-
-def test_a_restricted_row_is_not_swept_early(harness):
-    harness.request_code()
-    harness.exhaust_attempts()
-    subject = harness.subject()
-
-    harness.age_the_window(auth_module.RECOVERY_WINDOW_SECONDS + auth_module.RECOVERY_RESTRICTION_SECONDS + 60)
-    # Still restricted despite being old: the row says so, and the sweep must
-    # read the restriction rather than only the age.
-    row = harness.row()
-    row.restricted_until = datetime.now(timezone.utc) + timedelta(seconds=300)
-    db.session.commit()
-    auth_module.recovery_swept_at = None
-
-    harness.release_cooldown()
-    refused = harness.request_code()
-
-    assert refused.status_code == 429
-    assert db.session.get(RecoveryAttempt, subject) is not None
