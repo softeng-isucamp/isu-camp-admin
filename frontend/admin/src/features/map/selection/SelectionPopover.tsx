@@ -59,7 +59,7 @@ export function SelectionPopover({ popover, navigationBounds, viewportBounds, on
               : `${candidate.type}-${candidate.id}`}
             type="button"
             aria-label={`Select ${candidate.label} ${candidate.kindLabel}`}
-            className="rounded-xl px-3 py-2 text-left text-xs hover:bg-[#edf3ef] press"
+            className="rounded-xl px-3 py-2 text-left text-xs hover:bg-[#edf3ef]"
             onClick={() => onSelect(candidate)}
           >
             <strong className="block">{candidate.label}</strong>

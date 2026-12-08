@@ -46,6 +46,6 @@
   .profile-backups .table-heading { flex-direction: column; }
 }
 /* Sign Out sits with the other account actions: secondary in weight, destructive in colour. */
-.profile-actions .profile-signout { color: var(--danger); border: 1px solid #efc4c4; background: #fff; }
-.profile-actions .profile-signout:hover:not(:disabled) { background: #fdf0f0; }
+.profile-actions .profile-signout { color: var(--danger); border: 1px solid var(--danger-border); background: #fff; }
+.profile-actions .profile-signout:hover:not(:disabled) { background: var(--danger-soft); }
 .profile-backups { margin-top: 8px; }

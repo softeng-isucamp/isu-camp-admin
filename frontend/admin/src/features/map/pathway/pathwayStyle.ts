@@ -1,11 +1,12 @@
 import { normalizePathwayWayType } from "../../../types";
+import { MAP_DANGER } from "../mapColors";
 
 /** Stroke colours of a Pathway on the map. Way type picks the base colour; the states override it. */
 export const PATHWAY_COLORS = {
   walkway: "#005931",
   road: "#1d4ed8",
   selected: "#e67e22",
-  outsideBoundary: "#b42318",
+  outsideBoundary: MAP_DANGER,
 } as const;
 
 interface PathwayStrokeInput {

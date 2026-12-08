@@ -126,7 +126,7 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
                     type="button"
                     aria-expanded={expanded}
                     onClick={() => setToggled((current) => ({ ...current, [group.kind]: !expanded }))}
-                    className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left font-extrabold text-[#191c1d] hover:bg-[#edf3ef] press"
+                    className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left font-extrabold text-[#191c1d] hover:bg-[#edf3ef]"
                   >
                     <span className={alert ? "text-amber-700" : "text-[#526359]"}><Chevron open={expanded} /></span>
                     <span className="flex-1">{group.label}</span>

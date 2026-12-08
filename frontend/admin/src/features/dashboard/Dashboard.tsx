@@ -52,16 +52,12 @@ export function Dashboard() {
           <p>Campus data quality, location coverage, map setup, and recent admin activity.</p>
         </div>
         <div className="page-hero-actions">
+          <RangeSelect value={range} onChange={setRange} firstYear={data?.firstAnalyticsYear} disabled={isFetching} label="Dashboard time range" />
           <Link className="btn btn-pill btn-primary" to="/locations">
             Open Locations
           </Link>
         </div>
       </section>
-      <div className="dashboard-bar">
-        <div className="dashboard-range">
-          <RangeSelect value={range} onChange={setRange} firstYear={data?.firstAnalyticsYear} disabled={isFetching} label="Dashboard time range" />
-        </div>
-      </div>
       <>
           <div className="metric-grid">
             <Link className="card dashboard-link" to="/locations">

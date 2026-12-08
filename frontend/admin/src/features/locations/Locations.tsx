@@ -1024,7 +1024,7 @@ export function Locations() {
               {isFetching && !isLoading && <Spinner size={13} />}
             </p>
           </div>
-          <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+          <div className="locations-table-actions">
             <button
               type="button"
               className="btn btn-pill btn-subtle"
@@ -1361,38 +1361,48 @@ export function Locations() {
       {/* Delete Confirmation Modal */}
       {dialog === "remove" && canDelete && selected && (
         <div className="modal-backdrop locations-overlay">
-          <div className="modal-card locations-modal-card locations-dialog locations-delete-dialog" role="dialog" aria-modal="true" aria-labelledby="location-delete-title" aria-describedby="location-delete-description">
-            <div className="locations-dialog-lead">
-              <div className="locations-dialog-glyph is-danger">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                  <line x1="12" y1="9" x2="12" y2="13" />
-                  <line x1="12" y1="17" x2="12.01" y2="17" />
+          {/* The shared Modal's danger layout (red header, body, action row), so every delete confirmation in the portal looks alike. */}
+          <div className="modal-card modal-md locations-modal-card" role="dialog" aria-modal="true" aria-labelledby="location-delete-title" aria-describedby="location-delete-description">
+            <div className="modal-header modal-header-danger">
+              <div className="flex items-center gap-3.5">
+                <div className="modal-header-icon-badge">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                    <line x1="12" y1="9" x2="12" y2="13" />
+                    <line x1="12" y1="17" x2="12.01" y2="17" />
+                  </svg>
+                </div>
+                <div className="modal-header-text">
+                  <h2 id="location-delete-title" tabIndex={-1}>Delete location?</h2>
+                  <p className="modal-subtitle">Delete {selected.name}?</p>
+                </div>
+              </div>
+              <button type="button" className="modal-close-btn" aria-label="Close dialog" onClick={closeOverlay}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M6 18L18 6M6 6l12 12" />
                 </svg>
-              </div>
-              <div>
-                <h2 id="location-delete-title" tabIndex={-1} className="locations-dialog-title">Delete location?</h2>
-                <strong className="locations-dialog-subject">Delete {selected.name}?</strong>
-                <p id="location-delete-description" className="locations-dialog-copy">
-                  {selectedChildren.length > 0
-                    ? `This Building contains ${selectedChildren.length} associated Indoor Locations. Deleting this Building will permanently remove it and its child Locations. This action cannot be undone.`
-                    : `This will permanently delete ${selected.name} from ${selected.building ?? "campus"}${selected.floor ? ` / ${selected.floor}` : ""}. This action cannot be undone.`}
-                </p>
-              </div>
+              </button>
             </div>
-            {error && <div className="inline-alert" role="alert" aria-live="assertive">{error}</div>}
-            <PasswordConfirmationField
-              confirmation={passwordConfirmation}
-              disabled={deleting}
-              onSubmit={() => void remove()}
-            />
-            <div className="locations-dialog-actions">
-              <Button disabled={deleting || passwordConfirmation.confirming} data-modal-initial variant="subtle" onClick={closeOverlay}>
-                Cancel
-              </Button>
-              <Button variant="danger" loading={deleting || passwordConfirmation.confirming} onClick={remove}>
-                {deleting ? "Deleting…" : passwordConfirmation.confirming ? "Confirming…" : "Delete"}
-              </Button>
+            <div className="modal-body">
+              <p id="location-delete-description" className="locations-dialog-copy">
+                {selectedChildren.length > 0
+                  ? `This Building contains ${selectedChildren.length} associated Indoor Locations. Deleting this Building will permanently remove it and its child Locations. This action cannot be undone.`
+                  : `This will permanently delete ${selected.name} from ${selected.building ?? "campus"}${selected.floor ? ` / ${selected.floor}` : ""}. This action cannot be undone.`}
+              </p>
+              {error && <div className="inline-alert" role="alert" aria-live="assertive">{error}</div>}
+              <PasswordConfirmationField
+                confirmation={passwordConfirmation}
+                disabled={deleting}
+                onSubmit={() => void remove()}
+              />
+              <div className="modal-actions">
+                <Button disabled={deleting || passwordConfirmation.confirming} data-modal-initial variant="subtle" onClick={closeOverlay}>
+                  Cancel
+                </Button>
+                <Button variant="danger" loading={deleting || passwordConfirmation.confirming} onClick={remove}>
+                  {deleting ? "Deleting…" : passwordConfirmation.confirming ? "Confirming…" : "Delete"}
+                </Button>
+              </div>
             </div>
           </div>
         </div>

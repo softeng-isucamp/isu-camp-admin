@@ -128,7 +128,7 @@ export function ToolRailDock({ activeTool, onSelectTool, onBrowseWalkingNetwork,
               type="button"
               role="menuitem"
               onClick={() => { onBrowseWalkingNetwork(); setPathwayOptionsOpen(false); }}
-              className="rounded-xl px-3 py-2 text-left text-xs font-bold text-[#264d3b] hover:bg-emerald-50 press"
+              className="rounded-xl px-3 py-2 text-left text-xs font-bold text-[#264d3b] hover:bg-emerald-50"
             >
               Browse Walking Network
             </button>
@@ -137,7 +137,7 @@ export function ToolRailDock({ activeTool, onSelectTool, onBrowseWalkingNetwork,
                 type="button"
                 role="menuitem"
                 onClick={() => { onSelectTool("pathway"); setPathwayOptionsOpen(false); }}
-                className="rounded-xl px-3 py-2 text-left text-xs font-bold text-[#264d3b] hover:bg-emerald-50 press"
+                className="rounded-xl px-3 py-2 text-left text-xs font-bold text-[#264d3b] hover:bg-emerald-50"
               >
                 {canAdd && can("edit") ? "Create or edit Pathway" : canAdd ? "Create Pathway" : "Edit Pathway"}
               </button>
@@ -152,7 +152,7 @@ export function ToolRailDock({ activeTool, onSelectTool, onBrowseWalkingNetwork,
           type="button"
           aria-expanded={shelfOpen}
           onClick={() => setShelfOpen((open) => !open)}
-          className="absolute bottom-5 left-1/2 z-[902] -translate-x-1/2 rounded-full border border-amber-300 bg-amber-50/95 px-4 py-2 text-xs font-extrabold text-amber-900 shadow-lg press"
+          className="absolute bottom-5 left-1/2 z-[902] -translate-x-1/2 rounded-full border border-amber-300 bg-amber-50/95 px-4 py-2 text-xs font-extrabold text-amber-900 shadow-lg"
         >
           Suspended Drafts ({suspendedDrafts.length})
         </button>
@@ -205,7 +205,7 @@ export function ToolInterruptionDialog({ currentTool, requestedTool, onSuspend, 
         <div className="mt-5 flex flex-col gap-2">
           <button type="button" onClick={onSuspend} className="rounded-xl bg-[#005931] px-4 py-3 text-sm font-extrabold text-white press">Keep Draft for Later (Suspend)</button>
           <button type="button" onClick={onContinue} className="rounded-xl border border-[#cad5ce] px-4 py-3 text-sm font-extrabold text-[#263b30] press">Continue Editing</button>
-          <button type="button" onClick={onDiscard} className="rounded-xl px-4 py-2.5 text-sm font-bold text-[#a43d35] press">Discard Geometry</button>
+          <button type="button" onClick={onDiscard} className="rounded-xl px-4 py-2.5 text-sm font-bold text-red-700 press">Discard Geometry</button>
         </div>
       </div>
     </div>
