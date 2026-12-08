@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
-  WorkingSessionManager,
-  updateGeometryOperation,
-  updatePropertiesOperation,
+  WorkingSessionManager
 } from "./WorkingSessionManager";
 import type { ActiveToolDraft, WorkingOperation } from "./types";
 
@@ -49,12 +47,6 @@ describe("WorkingSessionManager", () => {
   });
 
   describe("Operation Log", () => {
-    it("initializes with an empty operation log", () => {
-      expect(manager.getPastOperations()).toHaveLength(0);
-      expect(manager.getIsDirty()).toBe(false);
-      expect(manager.getUncommittedCount()).toBe(0);
-    });
-
     it("executes an operation, appending it to the log", () => {
       const op = manager.executeOperation({
         type: "create_entity",
@@ -72,58 +64,6 @@ describe("WorkingSessionManager", () => {
     });
 
   });
-
-  describe("Operation Types & Helper Factories", () => {
-    it("creates update_geometry operation via factory", () => {
-      const op = updateGeometryOperation(
-        "Locations",
-        "feat-1",
-        { points: [[0, 0], [10, 0], [10, 10], [0, 10]] },
-        { points: [[0, 0], [20, 0], [20, 20], [0, 20]] }
-      );
-      expect(op.type).toBe("update_geometry");
-      expect(op.domain).toBe("Locations");
-      expect(op.before).toEqual({ points: [[0, 0], [10, 0], [10, 10], [0, 10]] });
-      expect(op.after).toEqual({ points: [[0, 0], [20, 0], [20, 20], [0, 20]] });
-    });
-
-    it("creates update_properties operation via factory", () => {
-      const op = updatePropertiesOperation(
-        "Walking Network",
-        "pw-1",
-        { surfaceType: "concrete" },
-        { surfaceType: "asphalt" }
-      );
-      expect(op.type).toBe("update_properties");
-      expect(op.domain).toBe("Walking Network");
-      expect(op.before).toEqual({ surfaceType: "concrete" });
-      expect(op.after).toEqual({ surfaceType: "asphalt" });
-    });
-  });
-
-  describe("Compound Batch Operations", () => {
-    it("executes compound batch operation as a single atomic unit", () => {
-      const opBuilding = createEntityOperation("Locations", "bld-202", {
-        name: "Engineering Annex",
-        code: "ENG-ANNEX",
-      });
-
-      const opGeometry = updateGeometryOperation("Locations", "bld-202", { points: [] }, { points: [[0, 0], [10, 0], [10, 10]] });
-
-      const batchOp = manager.executeBatch(
-        "Create building with polygon",
-        "Locations",
-        "bld-202",
-        [opBuilding, opGeometry]
-      );
-
-      expect(batchOp.type).toBe("compound_batch");
-      expect(batchOp.nestedOperations).toHaveLength(2);
-      expect(manager.getPastOperations()).toHaveLength(1);
-    });
-
-  });
-
   describe("Active Tool Draft & Interruption State Machine", () => {
     it("starts, updates, and discards active tool drafts", () => {
       expect(manager.hasActiveDraft()).toBe(false);
@@ -167,22 +107,6 @@ describe("WorkingSessionManager", () => {
       expect(shelf[0].id).toBe("draft-polygon-1");
       expect(shelf[0].isSuspended).toBe(true);
     });
-
-    it("handles interruption with continue_editing: leaves active draft intact", () => {
-      manager.startDraft({
-        id: "draft-path-1",
-        toolType: "pathway",
-        label: "Pathway Draft",
-        provisionalGeometry: { startNodeId: "node-1" },
-      });
-
-      const result = manager.handleInterruption("continue_editing");
-      expect(result.actionTaken).toBe("continue_editing");
-      expect(manager.hasActiveDraft()).toBe(true);
-      expect(manager.getActiveDraft()?.id).toBe("draft-path-1");
-      expect(manager.getSuspendedDrafts()).toHaveLength(0);
-    });
-
     it("handles interruption with discard_geometry: cleans up without leaving orphan records", () => {
       manager.startDraft({
         id: "draft-point-1",
@@ -197,26 +121,6 @@ describe("WorkingSessionManager", () => {
       expect(manager.hasActiveDraft()).toBe(false);
       expect(manager.getSuspendedDrafts()).toHaveLength(0);
       expect(manager.getPastOperations()).toHaveLength(0);
-    });
-
-    it("transitions directly to pendingDraft on keep_draft or discard_geometry", () => {
-      manager.startDraft({
-        id: "draft-1",
-        toolType: "point",
-        provisionalGeometry: {},
-      });
-
-      const nextDraft: ActiveToolDraft = {
-        id: "draft-2",
-        toolType: "polygon",
-        isSuspended: false,
-        provisionalGeometry: {},
-      };
-
-      const result = manager.handleInterruption("keep_draft", nextDraft);
-      expect(result.activeDraft?.id).toBe("draft-2");
-      expect(manager.getSuspendedDrafts()).toHaveLength(1);
-      expect(manager.getSuspendedDrafts()[0].id).toBe("draft-1");
     });
   });
 

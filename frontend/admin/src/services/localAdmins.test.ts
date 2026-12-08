@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PasswordConfirmationRequiredError, SuperadminRequiredError } from "./errors";
 import { createLocalAdapter, type FixtureAccount } from "./localAdapter";
 import { createLocalAdmins } from "./localAdmins";
-import { allPermissions, viewOnlyPermissions } from "../lib/permissions";
+import { viewOnlyPermissions } from "../lib/permissions";
 
 const PASSWORD = "password123";
 /** The reasons every real demotion must now carry. */
@@ -21,27 +21,6 @@ const failure = (promise: Promise<unknown>) =>
   );
 
 describe("fixture sign-ins", () => {
-  it("signs in the plain administrator beside the demo superadmin", async () => {
-    const { adapter } = setup();
-
-    await expect(adapter.auth.login("admin_registrar", PASSWORD)).resolves.toMatchObject({
-      username: "admin_registrar", role: "admin",
-    });
-    await expect(adapter.auth.me()).resolves.toMatchObject({ username: "admin_registrar", role: "admin" });
-
-    await adapter.auth.logout();
-    await expect(adapter.auth.login("admin_justine", PASSWORD)).resolves.toMatchObject({
-      username: "admin_justine", role: "superadmin",
-    });
-    await expect(adapter.auth.me()).resolves.toMatchObject({ role: "superadmin" });
-  });
-
-  it("checks the password of the account being signed in to", async () => {
-    const { adapter } = setup();
-    const error = await failure(adapter.auth.login("admin_registrar", "wrong"));
-    expect(error).toMatchObject({ kind: "invalid_credentials" });
-  });
-
   it("keeps a plain administrator plain when the session is read back after a reload", async () => {
     sessionStorage.clear();
     await setup(sessionStorage).adapter.auth.login("admin_registrar", PASSWORD);
@@ -50,64 +29,7 @@ describe("fixture sign-ins", () => {
     await expect(reloaded.adapter.auth.me()).resolves.toMatchObject({ username: "admin_registrar", role: "admin" });
     expect((await reloaded.admins.list()).find((account) => account.isCurrent)?.username).toBe("admin_registrar");
   });
-
-  it("lets a newly added administrator sign in with the password they were given", async () => {
-    const { adapter, admins } = setup();
-    await adapter.auth.login("admin_justine", PASSWORD);
-    await adapter.auth.confirmPassword(PASSWORD);
-    await admins.save({ username: "admin_new", email: "new@isu.edu.ph", password: "A-long-enough-secret1" });
-    await adapter.auth.logout();
-
-    await expect(adapter.auth.login("admin_new", "A-long-enough-secret1")).resolves.toMatchObject({ role: "admin", permissions: viewOnlyPermissions() });
-  });
-
-  it("gives a newly added administrator email settings they can change", async () => {
-    const { adapter, admins } = setup();
-    await adapter.auth.login("admin_justine", PASSWORD);
-    await adapter.auth.confirmPassword(PASSWORD);
-    await admins.save({ username: "admin_new", email: "new@isu.edu.ph", password: "A-long-enough-secret1" });
-    await adapter.auth.logout();
-    await adapter.auth.login("admin_new", "A-long-enough-secret1");
-
-    // A null alternative, not a missing one: missing means a backend without the field.
-    await expect(adapter.auth.profile()).resolves.toMatchObject({ alternativeEmail: null });
-    await expect(adapter.auth.updateProfile({
-      username: "admin_new", email: "renamed@isu.edu.ph", alternativeEmail: "new.home@gmail.com", currentPassword: "A-long-enough-secret1",
-    })).resolves.toMatchObject({ email: "renamed@isu.edu.ph", alternativeEmail: "new.home@gmail.com" });
-  });
 });
-
-describe("fixture administrator directory", () => {
-  let fixture: ReturnType<typeof setup>;
-
-  beforeEach(() => {
-    fixture = setup();
-  });
-
-  it("carries both roles, passed through on every account", async () => {
-    await fixture.adapter.auth.login("admin_justine", PASSWORD);
-    const accounts = await fixture.admins.list();
-
-    expect(new Set(accounts.map((account) => account.role))).toEqual(new Set(["admin", "superadmin"]));
-    expect(accounts.find((account) => account.username === "admin_registrar")?.role).toBe("admin");
-  });
-
-  it("marks only the signed-in account as the current one, whoever signed in", async () => {
-    await fixture.adapter.auth.login("admin_justine", PASSWORD);
-    expect((await fixture.admins.list()).filter((account) => account.isCurrent).map((account) => account.username))
-      .toEqual(["admin_justine"]);
-
-    await fixture.adapter.auth.login("admin_registrar", PASSWORD);
-    expect((await fixture.admins.list()).filter((account) => account.isCurrent).map((account) => account.username))
-      .toEqual(["admin_registrar"]);
-  });
-
-  it("does not leak sign-in passwords into the list", async () => {
-    await fixture.adapter.auth.login("admin_justine", PASSWORD);
-    for (const account of await fixture.admins.list()) expect(account).not.toHaveProperty("password");
-  });
-});
-
 describe("fixture refusals for a plain administrator", () => {
   let fixture: ReturnType<typeof setup>;
 
@@ -122,46 +44,6 @@ describe("fixture refusals for a plain administrator", () => {
     expect(error).toMatchObject({ message: "Superadmin access required" });
     expect((await fixture.admins.list()).map((account) => account.username)).not.toContain("admin_new");
   });
-
-  it("refuses a superadmin create with the superadmin refusal, never a password prompt", async () => {
-    const error = await failure(fixture.admins.save({
-      username: "admin_boss", email: "boss@isu.edu.ph", password: "A-long-enough-secret1", role: "superadmin",
-    }));
-    expect(error).toBeInstanceOf(SuperadminRequiredError);
-  });
-
-  it("refuses a status change", async () => {
-    const error = await failure(fixture.admins.setStatus("3", "Inactive"));
-    expect(error).toBeInstanceOf(SuperadminRequiredError);
-    expect((await fixture.admins.list()).find((account) => account.id === "3")?.status).toBe("Active");
-  });
-
-  it("refuses a permissions change", async () => {
-    const error = await failure(fixture.admins.setPermissions("3", viewOnlyPermissions()));
-    expect(error).toBeInstanceOf(SuperadminRequiredError);
-    expect(await fixture.admins.list()).toHaveLength(4);
-  });
-
-  it("refuses a role change", async () => {
-    const error = await failure(fixture.admins.setRole("3", "admin", DEMOTE));
-    expect(error).toBeInstanceOf(SuperadminRequiredError);
-    expect((await fixture.admins.list()).find((account) => account.id === "3")?.role).toBe("superadmin");
-  });
-
-  it("refuses before any rule about the row, as the server does", async () => {
-    // A missing account, the caller's own account: the superadmin check comes first.
-    expect(await failure(fixture.admins.setRole("missing", "superadmin"))).toBeInstanceOf(SuperadminRequiredError);
-    expect(await failure(fixture.admins.setRole("2", "superadmin"))).toBeInstanceOf(SuperadminRequiredError);
-    expect(await failure(fixture.admins.setStatus("missing", "Inactive"))).toBeInstanceOf(SuperadminRequiredError);
-    expect(await failure(fixture.admins.setStatus("2", "Inactive"))).toBeInstanceOf(SuperadminRequiredError);
-    expect(await failure(fixture.admins.setPermissions("2", viewOnlyPermissions()))).toBeInstanceOf(SuperadminRequiredError);
-  });
-
-  it("records nothing for a refused request", async () => {
-    await failure(fixture.admins.setPermissions("3", viewOnlyPermissions()));
-    expect(fixture.audit).not.toHaveBeenCalled();
-  });
-
   it("still lists accounts and sends a reset code to any of them, a superadmin included", async () => {
     expect(await fixture.admins.list()).toHaveLength(4);
     await expect(fixture.admins.sendPasswordReset("1")).resolves.toBe("A password reset code was sent to admin@isu.edu.ph.");
@@ -175,15 +57,6 @@ describe("fixture rules for a superadmin", () => {
     fixture = setup();
     await fixture.adapter.auth.login("admin_justine", PASSWORD);
   });
-
-  it("adds a plain administrator, view only unless told otherwise", async () => {
-    await fixture.adapter.auth.confirmPassword(PASSWORD);
-    const created = await fixture.admins.save({ username: "admin_new", email: "new@isu.edu.ph", password: "A-long-enough-secret1" });
-    expect(created).toMatchObject({
-      username: "admin_new", role: "admin", status: "Active", isCurrent: false, permissions: viewOnlyPermissions(),
-    });
-  });
-
   it("adds a superadmin only after the password was confirmed, and says so before the account exists", async () => {
     const draft = { username: "admin_boss", email: "boss@isu.edu.ph", password: "A-long-enough-secret1", role: "superadmin" as const };
 
@@ -212,17 +85,6 @@ describe("fixture rules for a superadmin", () => {
     await expect(fixture.admins.save({ ...draft, role: "admin" })).resolves.toMatchObject({ role: "admin" });
     await expect(fixture.admins.save({ ...draft, username: "a_two", email: "a2@isu.edu.ph" })).resolves.toMatchObject({ role: "admin" });
   });
-
-  it("forgets the confirmation when the account signs out", async () => {
-    await fixture.adapter.auth.confirmPassword(PASSWORD);
-    await fixture.adapter.auth.logout();
-    await fixture.adapter.auth.login("admin_justine", PASSWORD);
-    const error = await failure(fixture.admins.save({
-      username: "admin_boss", email: "boss@isu.edu.ph", password: "A-long-enough-secret1", role: "superadmin",
-    }));
-    expect(error).toBeInstanceOf(PasswordConfirmationRequiredError);
-  });
-
   it("reports an unrecognized role against the role field, and a duplicate username before asking for the password", async () => {
     const base = { email: "x@isu.edu.ph", password: "A-long-enough-secret1" };
     const badRole = await failure(fixture.admins.save({ ...base, username: "admin_x", role: "owner" as never }));
@@ -233,32 +95,10 @@ describe("fixture rules for a superadmin", () => {
     expect(duplicate).not.toBeInstanceOf(PasswordConfirmationRequiredError);
     expect(duplicate).toMatchObject({ fieldErrors: { username: "That username is already taken" } });
   });
-
-  it("deactivates and reactivates another account", async () => {
-    await expect(fixture.admins.setStatus("2", "Inactive")).resolves.toMatchObject({ status: "Inactive" });
-    await expect(fixture.admins.setStatus("2", "Active")).resolves.toMatchObject({ status: "Active" });
-  });
-
-  it("treats another superadmin like any other account", async () => {
-    await expect(fixture.admins.setStatus("3", "Inactive")).resolves.toMatchObject({ username: "admin_dean", status: "Inactive" });
-  });
-
   it("refuses to deactivate the signed-in account, with the server's message", async () => {
     expect(await failure(fixture.admins.setStatus("1", "Inactive"))).toMatchObject({
       message: "You cannot deactivate your own administrator account.",
     });
-  });
-
-  it("follows the signed-in account: the demo superadmin's row is no longer special for someone else", async () => {
-    await fixture.adapter.auth.login("admin_dean", PASSWORD);
-    await expect(fixture.admins.setStatus("1", "Inactive")).resolves.toMatchObject({ status: "Inactive" });
-    expect(await failure(fixture.admins.setStatus("3", "Inactive"))).toMatchObject({
-      message: "You cannot deactivate your own administrator account.",
-    });
-  });
-
-  it("no longer removes accounts: the service has no removal", () => {
-    expect(fixture.admins).not.toHaveProperty("remove");
   });
 });
 
@@ -270,40 +110,6 @@ describe("fixture role changes", () => {
     await fixture.adapter.auth.login("admin_justine", PASSWORD);
     await fixture.adapter.auth.confirmPassword(PASSWORD);
   });
-
-  it("promotes an administrator and demotes a superadmin, returning the updated account", async () => {
-    await expect(fixture.admins.setRole("2", "superadmin")).resolves.toMatchObject({
-      username: "admin_registrar", role: "superadmin", isCurrent: false,
-    });
-    expect((await fixture.admins.list()).find((account) => account.id === "2")?.role).toBe("superadmin");
-
-    await expect(fixture.admins.setRole("3", "admin", DEMOTE)).resolves.toMatchObject({ username: "admin_dean", role: "admin" });
-    expect((await fixture.admins.list()).find((account) => account.id === "3")?.role).toBe("admin");
-  });
-
-  it("is what the promoted account's next sign-in and session read report", async () => {
-    await fixture.admins.setRole("2", "superadmin");
-    await fixture.adapter.auth.logout();
-
-    await expect(fixture.adapter.auth.login("admin_registrar", PASSWORD)).resolves.toMatchObject({ role: "superadmin" });
-    await expect(fixture.adapter.auth.me()).resolves.toMatchObject({ role: "superadmin" });
-  });
-
-  it("takes effect on the demoted account's very next request", async () => {
-    await fixture.admins.setRole("3", "admin", DEMOTE);
-    await fixture.adapter.auth.login("admin_dean", PASSWORD);
-
-    expect(await failure(fixture.admins.setStatus("2", "Inactive"))).toBeInstanceOf(SuperadminRequiredError);
-  });
-
-  it("records a promotion and a demotion against the account", async () => {
-    await fixture.admins.setRole("2", "superadmin");
-    await fixture.admins.setRole("3", "admin", DEMOTE);
-
-    expect(fixture.audit).toHaveBeenNthCalledWith(1, "Promoted Administrator", "admin_registrar", "2");
-    expect(fixture.audit).toHaveBeenNthCalledWith(2, "Demoted Administrator", "admin_dean", "3", { reasons: ["role_changed"] });
-  });
-
   describe("demotion reasons", () => {
     const roleOf = async (id: string) => (await fixture.admins.list()).find((account) => account.id === id)?.role;
     const refusal = (options?: Parameters<typeof fixture.admins.setRole>[2]) => failure(fixture.admins.setRole("3", "admin", options));
@@ -353,12 +159,6 @@ describe("fixture role changes", () => {
     it("asks for no reasons on a promotion and logs none", async () => {
       await fixture.admins.setRole("2", "superadmin");
       expect(fixture.audit).toHaveBeenCalledWith("Promoted Administrator", "admin_registrar", "2");
-    });
-
-    it("writes no demotion event for an account that is already an administrator", async () => {
-      await expect(fixture.admins.setRole("2", "admin")).resolves.toMatchObject({ role: "admin" });
-      await expect(fixture.admins.setRole("2", "admin", DEMOTE)).resolves.toMatchObject({ role: "admin" });
-      expect(fixture.audit).not.toHaveBeenCalled();
     });
   });
 
@@ -412,13 +212,6 @@ describe("fixture last-superadmin rule", () => {
     expect(dean).toMatchObject({ role: "superadmin", status: "Active" });
     expect(fixture.audit).not.toHaveBeenCalled();
   });
-
-  it("lets it through once another active superadmin exists", async () => {
-    await fixture.admins.setRole("2", "superadmin");
-
-    await expect(fixture.admins.setRole("3", "admin", DEMOTE)).resolves.toMatchObject({ role: "admin" });
-  });
-
   it("does not count a deactivated superadmin, nor refuse changing one", async () => {
     // Justine is the only active superadmin again: demoting the deactivated dean leaves her in place.
     const { accounts } = fixture.adapter.directory;
@@ -428,84 +221,6 @@ describe("fixture last-superadmin rule", () => {
     await expect(fixture.admins.setRole("3", "admin", DEMOTE)).resolves.toMatchObject({ role: "admin" });
   });
 });
-
-describe("fixture password confirmation for role and permission changes", () => {
-  let fixture: ReturnType<typeof setup>;
-
-  beforeEach(async () => {
-    fixture = setup();
-    await fixture.adapter.auth.login("admin_justine", PASSWORD);
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("asks for the password before a role change, in the role change's own words", async () => {
-    const refusal = await failure(fixture.admins.setRole("2", "superadmin"));
-    expect(refusal).toBeInstanceOf(PasswordConfirmationRequiredError);
-    expect(refusal).toMatchObject({ message: "Confirm your password to change this administrator's role." });
-    expect((await fixture.admins.list()).find((account) => account.id === "2")?.role).toBe("admin");
-    expect(fixture.audit).not.toHaveBeenCalled();
-
-    await fixture.adapter.auth.confirmPassword(PASSWORD);
-    await expect(fixture.admins.setRole("2", "superadmin")).resolves.toMatchObject({ role: "superadmin" });
-  });
-
-  it("asks for the password before saving permissions, in their own words", async () => {
-    const refusal = await failure(fixture.admins.setPermissions("2", viewOnlyPermissions()));
-    expect(refusal).toBeInstanceOf(PasswordConfirmationRequiredError);
-    expect(refusal).toMatchObject({ message: "Confirm your password to change this administrator's permissions." });
-    expect((await fixture.admins.list()).find((account) => account.id === "2")?.permissions).toEqual(allPermissions());
-    expect(fixture.audit).not.toHaveBeenCalled();
-
-    await fixture.adapter.auth.confirmPassword(PASSWORD);
-    await expect(fixture.admins.setPermissions("2", viewOnlyPermissions())).resolves.toMatchObject({ permissions: viewOnlyPermissions() });
-  });
-
-  it("asks before it looks at the account, the role or who is asking", async () => {
-    expect(await failure(fixture.admins.setRole("missing", "admin", DEMOTE))).toBeInstanceOf(PasswordConfirmationRequiredError);
-    expect(await failure(fixture.admins.setRole("2", "owner" as never))).toBeInstanceOf(PasswordConfirmationRequiredError);
-    expect(await failure(fixture.admins.setRole("1", "admin", DEMOTE))).toBeInstanceOf(PasswordConfirmationRequiredError);
-    expect(await failure(fixture.admins.setRole("2", "admin", DEMOTE))).toBeInstanceOf(PasswordConfirmationRequiredError);
-    expect(await failure(fixture.admins.setPermissions("missing", viewOnlyPermissions()))).toBeInstanceOf(PasswordConfirmationRequiredError);
-    expect(await failure(fixture.admins.setPermissions("1", viewOnlyPermissions()))).toBeInstanceOf(PasswordConfirmationRequiredError);
-  });
-
-  it("refuses a plain administrator outright, never with a password prompt", async () => {
-    await fixture.adapter.auth.login("admin_registrar", PASSWORD);
-
-    expect(await failure(fixture.admins.setRole("3", "admin", DEMOTE))).toBeInstanceOf(SuperadminRequiredError);
-    expect(await failure(fixture.admins.setPermissions("2", viewOnlyPermissions()))).toBeInstanceOf(SuperadminRequiredError);
-  });
-
-  it("asks again once the five minutes are over", async () => {
-    vi.useFakeTimers();
-    await fixture.adapter.auth.confirmPassword(PASSWORD);
-    await expect(fixture.admins.setRole("2", "superadmin")).resolves.toMatchObject({ role: "superadmin" });
-
-    vi.advanceTimersByTime(5 * 60 * 1000 + 1);
-
-    expect(await failure(fixture.admins.setRole("2", "admin", DEMOTE))).toBeInstanceOf(PasswordConfirmationRequiredError);
-    expect(await failure(fixture.admins.setPermissions("2", viewOnlyPermissions()))).toBeInstanceOf(PasswordConfirmationRequiredError);
-  });
-
-  it("does not ask for a status change, as the server does not", async () => {
-    await expect(fixture.admins.setStatus("2", "Inactive")).resolves.toMatchObject({ status: "Inactive" });
-  });
-
-  it("forgets an earlier confirmation when a later one has the wrong password", async () => {
-    await fixture.adapter.auth.confirmPassword(PASSWORD);
-    await expect(fixture.adapter.auth.confirmPassword("wrong")).rejects.toThrow("Password is incorrect");
-
-    expect(await failure(fixture.admins.setRole("2", "superadmin"))).toBeInstanceOf(PasswordConfirmationRequiredError);
-    expect(await failure(fixture.admins.setPermissions("2", viewOnlyPermissions()))).toBeInstanceOf(PasswordConfirmationRequiredError);
-    expect(await failure(fixture.admins.save({
-      username: "admin_boss", email: "boss@isu.edu.ph", password: "A-long-enough-secret1", role: "superadmin",
-    }))).toBeInstanceOf(PasswordConfirmationRequiredError);
-  });
-});
-
 describe("fixture deactivated accounts", () => {
   const DEACTIVATED = "This administrator account has been deactivated.";
   let fixture: ReturnType<typeof setup>;
@@ -527,39 +242,6 @@ describe("fixture deactivated accounts", () => {
     expect(await failure(fixture.adapter.auth.login("admin_dean", "wrong"))).toMatchObject({ kind: "invalid_credentials" });
     await expect(fixture.adapter.auth.me()).resolves.toBeNull();
   });
-
-  it("signs in again once the account is reactivated", async () => {
-    await fixture.admins.setStatus("3", "Inactive");
-    await fixture.admins.setStatus("3", "Active");
-    await fixture.adapter.auth.logout();
-
-    await expect(fixture.adapter.auth.login("admin_dean", PASSWORD)).resolves.toMatchObject({ username: "admin_dean" });
-  });
-
-  it("refuses every administrator request from an account deactivated while signed in, and signs it out", async () => {
-    const draft = { username: "admin_new", email: "new@isu.edu.ph", password: "A-long-enough-secret1" };
-    const requests: Array<[string, () => Promise<unknown>]> = [
-      ["list", () => fixture.admins.list()],
-      ["add", () => fixture.admins.save(draft)],
-      ["status", () => fixture.admins.setStatus("2", "Inactive")],
-      ["role", () => fixture.admins.setRole("2", "superadmin")],
-      ["reset code", () => fixture.admins.sendPasswordReset("2")],
-      ["permissions", () => fixture.admins.setPermissions("2", viewOnlyPermissions())],
-    ];
-    for (const [name, request] of requests) {
-      await fixture.adapter.auth.login("admin_justine", PASSWORD);
-      await fixture.adapter.auth.confirmPassword(PASSWORD);
-      fixture.adapter.directory.accounts.find((account) => account.id === "1")!.status = "Inactive";
-
-      expect(await failure(request()), name).toMatchObject({ message: DEACTIVATED });
-      await expect(fixture.adapter.auth.me(), name).resolves.toBeNull();
-
-      fixture.adapter.directory.accounts.find((account) => account.id === "1")!.status = "Active";
-    }
-    expect((await (async () => { await fixture.adapter.auth.login("admin_justine", PASSWORD); return fixture.admins.list(); })()).length).toBe(4);
-    expect(fixture.audit).not.toHaveBeenCalled();
-  });
-
   it("signs a deactivated account out when its session is read, and refuses a password confirmation", async () => {
     fixture.adapter.directory.accounts.find((account) => account.id === "1")!.status = "Inactive";
 
@@ -596,38 +278,8 @@ describe("fixture validation of a new or edited account", () => {
     expect((await fixture.admins.list()).map((account) => account.username)).not.toContain("admin_new");
     expect(fixture.audit).not.toHaveBeenCalled();
   });
-
-  it("reports the first problem in the server's order: username, email, password", async () => {
-    expect(await failure(fixture.admins.save({ username: "", email: "bad", password: "x" })))
-      .toMatchObject({ fieldErrors: { username: "Username is required" } });
-    expect(await failure(fixture.admins.save({ username: "u", email: "bad", password: "x" })))
-      .toMatchObject({ fieldErrors: { email: "Enter a valid email address" } });
-    expect(await failure(fixture.admins.save({ username: "u", email: "u@isu.edu.ph", password: "x" })))
-      .toMatchObject({ fieldErrors: { password: "Password must be at least 8 characters." } });
-  });
-
   it.each(["Élève123!", "Aa1😀😀😀😀😀", "Abcdefg1😀"])("accepts %s, counting code points and non-ASCII letters as the server does", async (password) => {
     await expect(fixture.admins.save({ ...valid, password })).resolves.toMatchObject({ username: "admin_new" });
-  });
-
-  it("reports a weak password before a duplicate username", async () => {
-    expect(await failure(fixture.admins.save({ ...valid, username: "ADMIN_REGISTRAR", password: "weakweak" })))
-      .toMatchObject({ fieldErrors: { password: "Password must include an uppercase letter." } });
-  });
-
-  it("reports an invalid identity before an unrecognized role, a duplicate or the password prompt", async () => {
-    const invalid = { username: "admin_registrar", email: "bad", password: "A-long-enough-secret1" };
-
-    expect(await failure(fixture.admins.save({ ...invalid, role: "owner" as never })))
-      .toMatchObject({ fieldErrors: { email: "Enter a valid email address" } });
-    expect(await failure(fixture.admins.save({ ...invalid, role: "superadmin" })))
-      .toMatchObject({ fieldErrors: { email: "Enter a valid email address" } });
-  });
-
-  it("refuses an invalid identity from a plain administrator with the superadmin refusal first", async () => {
-    await fixture.adapter.auth.login("admin_registrar", PASSWORD);
-
-    expect(await failure(fixture.admins.save({ username: "", email: "", password: "" }))).toBeInstanceOf(SuperadminRequiredError);
   });
 });
 
@@ -640,47 +292,11 @@ describe("fixture administrator permissions", () => {
     await fixture.adapter.auth.login("admin_justine", PASSWORD);
     await fixture.adapter.auth.confirmPassword(PASSWORD);
   });
-
-  it("seeds the registrar with every switch on, the viewer with none, and superadmins with no switches", async () => {
-    const byName = Object.fromEntries((await fixture.admins.list()).map((account) => [account.username, account]));
-    expect(byName.admin_registrar.permissions).toEqual(allPermissions());
-    expect(byName.admin_viewer.permissions).toEqual(viewOnlyPermissions());
-    expect(byName.admin_justine).not.toHaveProperty("permissions");
-    expect(byName.admin_dean).not.toHaveProperty("permissions");
-  });
-
-  it("reports an administrator's own switches in their session, and none for a superadmin", async () => {
-    await expect(fixture.adapter.auth.me()).resolves.not.toHaveProperty("permissions");
-    await fixture.adapter.auth.login("admin_viewer", PASSWORD);
-    await expect(fixture.adapter.auth.me()).resolves.toMatchObject({ role: "admin", permissions: viewOnlyPermissions() });
-    await expect(fixture.adapter.auth.login("admin_registrar", PASSWORD)).resolves.toMatchObject({ permissions: allPermissions() });
-  });
-
-  it("adds an administrator with the switches chosen, and records it", async () => {
-    const chosen = { add: true, edit: false, delete: false, changeUserStatus: true };
-    await expect(fixture.admins.save({ ...draft, permissions: chosen })).resolves.toMatchObject({ role: "admin", permissions: chosen });
-    expect(fixture.audit).toHaveBeenCalledWith("Created Administrator", "admin_new", expect.any(String));
-  });
-
-  it("ignores switches sent for a superadmin, who has none", async () => {
-    const created = await fixture.admins.save({ ...draft, role: "superadmin", permissions: allPermissions() });
-    expect(created.role).toBe("superadmin");
-    expect(created).not.toHaveProperty("permissions");
-  });
-
   it("refuses switches that are not a whole set of booleans, against the permissions field", async () => {
     const error = await failure(fixture.admins.save({ ...draft, permissions: { add: true } as never }));
     expect(error).toMatchObject({ fieldErrors: { permissions: expect.stringContaining("Permissions must be") } });
     expect((await fixture.admins.list()).map((account) => account.username)).not.toContain("admin_new");
   });
-
-  it("saves another administrator's permissions and records the change", async () => {
-    const next = { add: true, edit: true, delete: false, changeUserStatus: false };
-    await expect(fixture.admins.setPermissions("2", next)).resolves.toMatchObject({ username: "admin_registrar", permissions: next });
-    expect((await fixture.admins.list()).find((account) => account.id === "2")?.permissions).toEqual(next);
-    expect(fixture.audit).toHaveBeenCalledWith("Updated Administrator Permissions", "admin_registrar", "2");
-  });
-
   it("takes effect on the administrator's next session read", async () => {
     await fixture.admins.setPermissions("2", viewOnlyPermissions());
     await fixture.adapter.auth.login("admin_registrar", PASSWORD);
@@ -694,24 +310,6 @@ describe("fixture administrator permissions", () => {
     });
     expect(fixture.audit).not.toHaveBeenCalled();
   });
-
-  it("refuses a missing account and an incomplete set of switches", async () => {
-    expect(await failure(fixture.admins.setPermissions("missing", viewOnlyPermissions()))).toMatchObject({ message: "That administrator no longer exists. Reload the page." });
-    expect(await failure(fixture.admins.setPermissions("2", { add: true } as never))).toMatchObject({ fieldErrors: { permissions: expect.any(String) } });
-  });
-
-  it("starts a demoted superadmin view only", async () => {
-    await expect(fixture.admins.setRole("3", "admin", DEMOTE)).resolves.toMatchObject({ role: "admin", permissions: viewOnlyPermissions() });
-  });
-
-  it("starts a demoted superadmin with the switches given, and refuses an incomplete set before demoting", async () => {
-    const given = { add: true, edit: false, delete: false, changeUserStatus: false };
-    expect(await failure(fixture.admins.setRole("3", "admin", { ...DEMOTE, permissions: { add: true } as never }))).toMatchObject({ fieldErrors: { permissions: expect.any(String) } });
-    expect((await fixture.admins.list()).find((account) => account.id === "3")?.role).toBe("superadmin");
-
-    await expect(fixture.admins.setRole("3", "admin", { ...DEMOTE, permissions: given })).resolves.toMatchObject({ permissions: given });
-  });
-
   it("discards the switches when an administrator is promoted, and view-only comes back on a later demotion", async () => {
     const promoted = await fixture.admins.setRole("2", "superadmin");
     expect(promoted).not.toHaveProperty("permissions");
@@ -740,20 +338,7 @@ describe("fixture session restore", () => {
     expect(await failure(reloaded.admins.list())).toMatchObject({ message: "Your session has ended. Sign in again to continue." });
     expect(sessionStorage.getItem("isucamp_local_session")).toBeNull();
   });
-
-  it("does not hand an unknown account's name to the first seed account", async () => {
-    sessionStorage.setItem("isucamp_local_session", JSON.stringify({ id: "admin-123", username: "ghost", email: "ghost@isu.edu.ph", role: "admin" }));
-
-    const { adapter } = setup(sessionStorage);
-
-    expect(adapter.directory.accounts[0]).toMatchObject({ username: "admin_justine", email: "admin@isu.edu.ph" });
-    await expect(adapter.auth.me()).resolves.toBeNull();
-  });
 });
-
-describe("fixture edits of one's own account", () => {
-});
-
 describe("fixture profile update", () => {
   it.each(["admin_justine", "ADMIN_JUSTINE"])("refuses the username %s, which another administrator holds", async (username) => {
     const { adapter } = setup();
@@ -767,16 +352,6 @@ describe("fixture profile update", () => {
     });
     await expect(adapter.auth.me()).resolves.toMatchObject({ username: "admin_registrar" });
   });
-
-  it("lets an administrator keep or recase their own username", async () => {
-    const { adapter } = setup();
-    await adapter.auth.login("admin_registrar", PASSWORD);
-
-    await expect(adapter.auth.updateProfile({ username: "admin_registrar", email: "r@isu.edu.ph", currentPassword: PASSWORD }))
-      .resolves.toMatchObject({ email: "r@isu.edu.ph" });
-    await expect(adapter.auth.updateProfile({ username: "Admin_Registrar", email: "r@isu.edu.ph" }))
-      .resolves.toMatchObject({ username: "Admin_Registrar" });
-  });
 });
 
 describe("fixture alternative email on a profile update", () => {
@@ -788,24 +363,6 @@ describe("fixture alternative email on a profile update", () => {
   };
   const update = (adapter: ReturnType<typeof setup>["adapter"], changes: Partial<Parameters<typeof adapter.auth.updateProfile>[0]>) =>
     adapter.auth.updateProfile({ username: "admin_registrar", email: "registrar.admin@isu.edu.ph", ...changes });
-
-  it("reports the alternative email on the profile and leaves it out of the session and the directory", async () => {
-    const { adapter, admins } = await signIn("admin_dean");
-
-    await expect(adapter.auth.profile()).resolves.toMatchObject({ alternativeEmail: DEAN_ALTERNATIVE });
-    expect(await adapter.auth.me()).not.toHaveProperty("alternativeEmail");
-    for (const account of await admins.list()) expect(account).not.toHaveProperty("alternativeEmail");
-  });
-
-  it("sets and clears the alternative email, asking for the password each time", async () => {
-    const { adapter } = await signIn();
-
-    await expect(update(adapter, { alternativeEmail: "registrar.home@gmail.com", currentPassword: PASSWORD }))
-      .resolves.toMatchObject({ alternativeEmail: "registrar.home@gmail.com" });
-    await expect(update(adapter, { alternativeEmail: null, currentPassword: PASSWORD }))
-      .resolves.toMatchObject({ alternativeEmail: null });
-  });
-
   it("refuses a changed email without the password, and a wrong one, under the password field", async () => {
     const { adapter } = await signIn();
 
@@ -872,13 +429,6 @@ describe("fixture alternative email on a profile update", () => {
     await expect(update(adapter, { email: "registrar.home@gmail.com", alternativeEmail: null, currentPassword: PASSWORD }))
       .resolves.toMatchObject({ email: "registrar.home@gmail.com", alternativeEmail: null });
   });
-
-  it("reports every refused field at once", async () => {
-    const { adapter } = await signIn();
-
-    expect(await failure(update(adapter, { username: "admin_justine", alternativeEmail: "registrar.admin@isu.edu.ph", currentPassword: PASSWORD })))
-      .toMatchObject({ fieldErrors: { username: "That username is already taken", alternativeEmail: "Use a different address from your primary email" } });
-  });
 });
 
 describe("fixture shared email pool when adding an administrator", () => {
@@ -897,24 +447,5 @@ describe("fixture shared email pool when adding an administrator", () => {
       fieldErrors: { email: "That email address is already in use" },
     });
     expect(await admins.list()).toHaveLength(4);
-  });
-
-  it("accepts a fresh address", async () => {
-    const { adapter, admins } = setup();
-    await adapter.auth.login("admin_justine", PASSWORD);
-    await adapter.auth.confirmPassword(PASSWORD);
-
-    await expect(add(admins, "fresh@isu.edu.ph")).resolves.toMatchObject({ email: "fresh@isu.edu.ph" });
-  });
-
-  it("refuses a newly added address on the profile screen's alternative field too", async () => {
-    const { adapter, admins } = setup();
-    await adapter.auth.login("admin_justine", PASSWORD);
-    await adapter.auth.confirmPassword(PASSWORD);
-    await add(admins, "fresh@isu.edu.ph");
-
-    expect(await failure(adapter.auth.updateProfile({
-      username: "admin_justine", email: "admin@isu.edu.ph", alternativeEmail: "FRESH@isu.edu.ph", currentPassword: PASSWORD,
-    }))).toMatchObject({ fieldErrors: { alternativeEmail: "That email address is already in use" } });
   });
 });

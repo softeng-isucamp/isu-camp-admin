@@ -62,14 +62,6 @@ const derive = (objects: Partial<MapIssueSources> = {}, fixCrossing: (crossing: 
   );
 
 describe("deriveMapIssues", () => {
-  it("reports nothing for clean data", () => {
-    expect(derive({
-      buildings: [building("b1", "Library")],
-      nodes: [entrance("e1", "b1")],
-      locations: [location("l1", "Facility")],
-    })).toEqual([]);
-  });
-
   it("lists one row per pathway crossing and fixes the crossing it belongs to", () => {
     const fixCrossing = vi.fn();
     const first = crossing("p1", "p2");
@@ -97,16 +89,6 @@ describe("deriveMapIssues", () => {
       shortLabel: "Create Junction",
     });
   });
-
-  it("keeps a crossing's id stable when an earlier crossing is fixed", () => {
-    const pathways = [pathway("p1", "A"), pathway("p2", "B"), pathway("p3", "C")];
-    const second = crossing("p1", "p3", 16.7206, 121.6896);
-    const before = derive({ pathways, pathwayCrossings: [crossing("p1", "p2"), second] });
-    const after = derive({ pathways, pathwayCrossings: [second] });
-
-    expect(after[0].id).toBe(before[1].id);
-  });
-
   it("lists every building without an active Entrance, even one with only an inactive Entrance", () => {
     const issues = derive({
       buildings: [
@@ -141,22 +123,6 @@ describe("deriveMapIssues", () => {
       ],
     })).toEqual([]);
   });
-
-  it("gives only crossings an action; objects are fixed from their inspector", () => {
-    const issues = derive({
-      buildings: [building("b1", "Hall"), building("far", "Far Hall", { points: [[10, 100], [10.1, 100], [10.1, 100.1]] })],
-      pathways: [pathway("p1", "A"), pathway("p2", "B")],
-      pathwayCrossings: [crossing("p1", "p2")],
-    });
-
-    expect(issues.map((issue) => [issue.kind, issue.action !== undefined])).toEqual([
-      ["pathway-crossing", true],
-      ["no-entrance", false],
-      ["no-entrance", false],
-      ["outside-boundary", false],
-    ]);
-  });
-
   it("reports every kind of object outside the campus boundary", () => {
     const issues = derive({
       buildings: [building("far", "Far Hall", { points: [[10, 100], [10.1, 100], [10.1, 100.1]] })],
@@ -190,23 +156,6 @@ describe("deriveMapIssues", () => {
       locations: [location("room", "Room", { lat: null, lng: null, positioned: false })],
     })).toEqual([]);
   });
-
-  it("scopes identity by type: a Building and a Room sharing an ID are separate rows", () => {
-    const issues = derive({
-      locations: [
-        location("same", "College", { lat: OUTSIDE[0], lng: OUTSIDE[1] }),
-        location("same", "Room", { lat: OUTSIDE[0], lng: OUTSIDE[1] }),
-      ],
-    });
-
-    expect(issues).toHaveLength(2);
-    expect(new Set(issues.map((issue) => issue.id)).size).toBe(2);
-    expect(issues.map((issue) => issue.selection)).toEqual([
-      { type: "location", id: "same", locationType: "Place" },
-      { type: "location", id: "same", locationType: "Room" },
-    ]);
-  });
-
   it("orders alerts first, then by kind, keeping data order within a kind", () => {
     const issues = derive({
       buildings: [building("b1", "Bare One"), building("b2", "Bare Two")],

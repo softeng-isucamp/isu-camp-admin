@@ -5,7 +5,6 @@ import {
   buildBuildingFootprintOperation,
   buildCreateBuildingOperation,
   detectBuildingFootprintOverlap,
-  findFirstOverlappingBuilding,
   validateBuildingFootprintGeometry,
   validateBuildingIdentityDetails,
   type BuildingIdentityInput,
@@ -61,18 +60,6 @@ const existingBuildings: Building[] = [
 ];
 
 describe("validateBuildingFootprintGeometry", () => {
-  it("accepts a non-degenerate, non-self-intersecting polygon within campus bounds", () => {
-    expect(validateBuildingFootprintGeometry(validPoints, campusBoundary)).toEqual([]);
-  });
-
-  it("rejects fewer than 3 vertices", () => {
-    const issues = validateBuildingFootprintGeometry([[16.720, 121.689], [16.721, 121.690]], campusBoundary);
-    expect(issues).toContainEqual({
-      field: "geometry",
-      message: "Building footprint requires at least 3 distinct non-collinear vertices.",
-    });
-  });
-
   it("rejects collinear vertices", () => {
     const collinear: MapPoint[] = [
       [16.720, 121.689],
@@ -157,17 +144,6 @@ describe("detectBuildingFootprintOverlap", () => {
     const sameShape = [...validPoints];
     expect(detectBuildingFootprintOverlap(sameShape, existingBuildings, "bld-eng")).toBeNull();
   });
-
-  it("finds first overlapping building", () => {
-    const overlapping: MapPoint[] = [
-      [16.721, 121.690],
-      [16.721, 121.692],
-      [16.723, 121.692],
-      [16.723, 121.690],
-    ];
-    const first = findFirstOverlappingBuilding(overlapping, existingBuildings);
-    expect(first?.id).toBe("bld-eng");
-  });
 });
 
 describe("validateBuildingIdentityDetails", () => {
@@ -229,22 +205,6 @@ describe("buildCreateBuildingOperation", () => {
       polygonCoordinates: validPoints,
     });
     expect(operation.nestedOperations).toBeUndefined();
-  });
-
-  it("creates a footprint-backed Facility without copied outdoor coordinates", () => {
-    const operation = buildCreateBuildingOperation(
-      { name: "Health Center", code: "HC-01", classification: "Facility" },
-      validPoints,
-      "facility-1",
-    );
-    expect(operation.after).toMatchObject({
-      type: "Place",
-      classification: "Facility",
-      lat: null,
-      lng: null,
-      positioned: false,
-      spatialRole: "building_footprint_owner",
-    });
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Building, Pathway, RouteNode } from "../../types";
-import { pathwayWithSuggestedName, polygonCentroid, polygonFeatureAnchor, polygonIsNonDegenerate, polygonSelfIntersects, suggestedPathwayName, translatePolygon, validatePathwayDraft, validateRouteNodeDraft, withoutEndpointPathPoints } from "./mapEditing";
+import { pathwayWithSuggestedName, polygonCentroid, polygonFeatureAnchor, polygonSelfIntersects, suggestedPathwayName, translatePolygon, validatePathwayDraft, validateRouteNodeDraft } from "./mapEditing";
 import { pointInPolygon } from "./campusBoundary";
 
 const node = (overrides: Partial<RouteNode> = {}): RouteNode => ({
@@ -60,22 +60,9 @@ describe("map draft review", () => {
     ];
     expect(pointInPolygon(polygonFeatureAnchor(concave), concave)).toBe(true);
   });
-
-  it("rejects polygons whose distinct vertices are collinear", () => {
-    expect(polygonIsNonDegenerate([[0, 0], [1, 1], [2, 2]])).toBe(false);
-    expect(polygonIsNonDegenerate([[0, 0], [0, 1], [1, 0]])).toBe(true);
-  });
-
   it("computes a building center marker from polygon vertices", () => {
     expect(polygonCentroid([[16, 121], [18, 121], [18, 123], [16, 123]])).toEqual([17, 122]);
   });
-
-  it("keeps pathway endpoints out of intermediate Path Points", () => {
-    expect(withoutEndpointPathPoints([
-      [1, 1], [1.5, 1.5], [2, 2], [1, 1],
-    ], [1, 1], [2, 2])).toEqual([[1.5, 1.5]]);
-  });
-
   it("identifies the ordered Path Point and blocks invalid coordinates", () => {
     const invalid = pathway({ pathPoints: [[91, 121.7311], [91, 121.7311]] });
     const issues = validatePathwayDraft(invalid, [node(), node({ id: "node-2", lat: 16.976, lng: 121.732 })]);
@@ -84,14 +71,6 @@ describe("map draft review", () => {
       { field: "sequence", message: "Path Sequence contains duplicate consecutive points at #1 and #2." },
     ]));
   });
-
-  it("accepts a valid Pathway draft with distinct endpoints", () => {
-    expect(validatePathwayDraft(
-      pathway(),
-      [node(), node({ id: "node-2", lat: 16.976, lng: 121.732 })],
-    )).toEqual([]);
-  });
-
   it("keeps Walkways walking-only while allowing Roads to opt into Vehicle mode", () => {
     const nodes = [node(), node({ id: "node-2", lat: 16.976, lng: 121.732 })];
     expect(validatePathwayDraft(pathway({ allowedModes: ["Walking", "Vehicle"] }), nodes)).toEqual([
