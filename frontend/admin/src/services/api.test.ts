@@ -12,7 +12,7 @@ import {
 import { resetPasswordSchema, resetSchema } from "./schemas";
 import { indoorLocationTypes } from "../lib/locationPolicy";
 import { createLocalAdapter } from "./localAdapter";
-import { generateDashboardAnalytics } from "./fixtures/dashboardAnalytics";
+import { fixtureFirstAnalyticsYear, generateDashboardAnalytics } from "./fixtures/dashboardAnalytics";
 import { InvalidResponseError } from "./errors";
 import type { Location } from "../types";
 
@@ -1218,34 +1218,31 @@ describe("dashboard analytics", () => {
     const week = await services.dashboard.analytics("week");
     const again = await services.dashboard.analytics("week");
     expect(again).toEqual(week);
-    expect(week.timeline).toHaveLength(7);
-    expect(week.previous).not.toBeNull();
-    expect((await services.dashboard.analytics("month")).timeline).toHaveLength(30);
-    const all = await services.dashboard.analytics("all");
-    expect(all.timeline).toHaveLength(12);
-    expect(all.previous).toBeNull();
+    expect(week.topDestinations.length).toBeGreaterThan(0);
+    expect(week.topDestinations.length).toBeLessThanOrEqual(8);
+    expect(week.topDestinations.map((row) => row.rank)).toEqual(week.topDestinations.map((_, index) => String(index + 1)));
+    const month = await services.dashboard.analytics("month");
+    expect(month.topDestinations[0].searches).toBeGreaterThan(week.topDestinations[0].searches);
   });
 });
 
 
-it("uses Manila dates and actual active directory metadata, including building footprints", () => {
-  const now = Date.parse("2026-10-08T16:30:00Z"); // October 9 in Manila
+it("uses Manila dates and actual active directory metadata", () => {
+  // 84 days ending March 25 in Manila start on January 1; in UTC it is still March 24.
+  expect(fixtureFirstAnalyticsYear(Date.parse("2026-03-24T16:30:00Z"))).toBe(2026);
+  expect(fixtureFirstAnalyticsYear(Date.parse("2026-03-24T15:30:00Z"))).toBe(2025);
+  const now = Date.parse("2026-10-08T16:30:00Z");
   const directory: Location[] = [{
     id: "42", name: "Library", code: "LIB", type: "Place", classification: "College", parentId: null,
     status: "Active", lat: null, lng: null, positioned: false,
     function: "Study space", keywords: "library", hasPhoto: true,
   }];
-  const data = generateDashboardAnalytics("week", directory, now, [{
-    id: "42", name: "Library", code: "LIB", points: [[16, 121], [16.1, 121], [16, 121.1]],
-  }]);
-  expect(data.timeline.at(-1)?.date).toBe("2026-10-09");
-  expect(data.completeness.map((check) => check.complete)).toEqual([1, 1, 1, 1]);
-  expect(data.current.activeUsers).toBeLessThanOrEqual(600);
-  expect(data.timeline.reduce((sum, day) => sum + day.visits, 0)).toBe(data.current.visits);
+  const data = generateDashboardAnalytics("week", directory, now);
+  expect(data.topDestinations).toEqual([expect.objectContaining({ rank: "1", name: "Library", context: "College" })]);
+  expect(data.topDestinations[0].visits).toBeLessThanOrEqual(data.topDestinations[0].searches);
   directory[0] = { ...directory[0], name: "Renamed library", status: "Inactive" };
   const changed = generateDashboardAnalytics("week", directory, now);
   expect(changed.topDestinations).toEqual([]);
-  expect(changed.completenessTotal).toBe(0);
 });
 
 describe("real administrators service boundary", () => {
