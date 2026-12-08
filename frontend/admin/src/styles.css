@@ -11,7 +11,15 @@
   --muted: #64716a;
   --border: #dbe5df;
   --text: #151a17;
-  --danger: #a73535;
+  --text-2: #4c5751;
+  --danger: #c53030;
+  --danger-hover: #a82727;
+  --danger-soft: #fdf0f0;
+  --surface-2: #f3f6f4;
+  /* Motion: strong ease-out for anything entering or responding to the pointer. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --press: scale(0.97);
 }
 * {
   box-sizing: border-box;
@@ -53,7 +61,7 @@ button {
   padding: 24px;
   z-index: 1300;
   box-shadow: 0 10px 15px -3px #0002;
-  transition: width 0.25s cubic-bezier(0.4, 0, 0.2, 1), padding 0.25s ease;
+  transition: width 0.24s var(--ease-out), padding 0.24s var(--ease-out);
 }
 .sidebar-top-section {
   display: flex;
@@ -102,7 +110,6 @@ button {
   gap: 12px;
   border-bottom: 1px solid #fff2;
   padding-bottom: 25px;
-  transition: all 0.2s ease;
 }
 .sidebar-toggle {
   display: grid;
@@ -116,12 +123,14 @@ button {
   color: #b6e6c5;
   font-size: 18px;
   line-height: 1;
-  transition: all 0.2s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.16s var(--ease-out);
 }
 .sidebar-toggle:hover {
   background: rgba(255, 255, 255, 0.2);
   color: #ffffff;
-  transform: scale(1.05);
+}
+.sidebar-toggle:active {
+  transform: scale(0.92);
 }
 .brand-mark,
 .auth-mark {
@@ -177,7 +186,10 @@ button {
   font-size: 15px;
   font-weight: 500;
   border-radius: 16px;
-  transition: all 0.18s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.16s var(--ease-out);
+}
+.sidebar nav a:active {
+  transform: scale(0.98);
 }
 .sidebar nav a:hover {
   background: rgba(255, 255, 255, 0.1);
@@ -229,7 +241,7 @@ button {
   pointer-events: none;
   opacity: 0;
   visibility: hidden;
-  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 0.15s var(--ease-out), transform 0.15s var(--ease-out), visibility 0.15s;
   z-index: 2000;
 }
 .sidebar-tooltip::before {
@@ -294,12 +306,14 @@ button {
   flex-shrink: 0;
   border: 2px solid transparent;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.16s var(--ease-out);
 }
 .minimized-avatar-btn:hover {
   border-color: #ffffff;
-  transform: scale(1.08);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+.minimized-avatar-btn:active {
+  transform: scale(0.94);
 }
 .minimized-avatar-btn img {
   width: 20px;
@@ -332,12 +346,14 @@ button {
   padding: 16px;
   box-shadow: 0 20px 35px -8px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.05);
   z-index: 1500;
-  animation: popoverFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  /* Grows out of the avatar it was opened from. */
+  transform-origin: bottom left;
+  animation: popoverFadeIn 0.18s var(--ease-out);
 }
 @keyframes popoverFadeIn {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.95);
+    transform: translateY(6px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -493,7 +509,7 @@ main {
 }
 .hero {
   background: linear-gradient(115deg, #d8eee0, #f2f7f4);
-  border-radius: 32px;
+  border-radius: 24px;
   padding: 24px 32px;
   display: flex;
   justify-content: space-between;
@@ -526,19 +542,25 @@ main {
   align-items: center;
   gap: 8px;
   justify-content: center;
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease,
+    transform 0.16s var(--ease-out);
 }
-.btn-primary {
-  background: var(--green);
-  color: #fff;
+/* Press feedback: the button confirms it heard the click before the action lands. */
+.btn:active:not(:disabled),
+.press:active:not(:disabled) {
+  transform: var(--press);
 }
-.btn-subtle {
-  background: #f6f8f7;
-  color: var(--green);
-  border: 1px solid var(--border);
+/* A full-width row only gives a little, or it visibly shrinks away from its edges. */
+.press.w-full:active:not(:disabled) {
+  transform: scale(0.99);
 }
-.btn-danger {
-  background: var(--danger);
-  color: #fff;
+.press {
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease,
+    transform 0.16s var(--ease-out);
+}
+.btn:disabled {
+  cursor: not-allowed;
 }
 .metric-grid {
   display: grid;
@@ -715,7 +737,9 @@ main {
 }
 .card-heading h2,
 .table-heading h2 {
-  font-size: 20px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   margin: 0 0 4px;
 }
 .card-heading p,
@@ -736,10 +760,12 @@ main {
   gap: 12px;
 }
 .dashboard-time-filter {
-  height: 32px;
-  padding: 0 28px 0 12px;
-  border: 1px solid #dbe7df;
-  border-radius: 8px;
+  height: 36px;
+  padding: 0 28px 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
   background: #fff;
   color: #3f5148;
   font: inherit;
@@ -1018,12 +1044,13 @@ main {
 }
 .page-hero {
   background: #fff;
-  border-radius: 0 0 36px 36px;
-  padding: 18px 28px 20px;
+  border-radius: 24px;
+  padding: 20px 24px;
   display: flex;
   gap: 18px;
   align-items: center;
-  margin: -32px -24px 20px;
+  margin: 0 0 20px;
+  box-shadow: 0 1px 2px #0000000b;
 }
 .page-icon {
   display: grid;
@@ -1076,6 +1103,12 @@ main {
   font-size: 13px;
   letter-spacing: 0;
   min-width: 120px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.field input:focus,
+.field select:focus {
+  border-color: var(--green-2);
+  box-shadow: 0 0 0 3px rgba(12, 116, 65, 0.14);
 }
 .filters .field:first-child input {
   border-radius: 24px;
@@ -1100,10 +1133,13 @@ th {
   background: #f6f8f7;
   color: #64716a;
   font-size: 10px;
-  letter-spacing: 1px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   padding: 15px 18px;
 }
 td {
+  font-size: 13px;
   padding: 16px 18px;
   border-bottom: 1px solid #e7ece9;
   vertical-align: middle;
@@ -1128,6 +1164,30 @@ td small {
   border-radius: 8px;
   padding: 6px;
   margin-left: 4px;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.16s var(--ease-out);
+}
+.table-action:hover {
+  background: #e6eee9;
+}
+.table-action:active {
+  transform: scale(0.92);
+}
+/* The one row "•••" trigger, the same size in every table. */
+.table-action.menu-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 15px;
+  line-height: 1;
+}
+.table-action.menu-trigger[aria-expanded="true"] {
+  background: #e1ebe5;
+  color: var(--green);
 }
 .row-actions {
   position: relative;
@@ -1146,6 +1206,18 @@ td small {
   border-radius: 12px;
   background: var(--surface);
   box-shadow: 0 10px 24px #0002;
+  /* Opens out of its "•••" trigger at the right edge of the row. */
+  transform-origin: top right;
+  animation: menuIn 0.14s var(--ease-out);
+}
+.row-action-menu.opens-up {
+  transform-origin: bottom right;
+}
+@keyframes menuIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
 }
 .row-action-menu button {
   display: block;
@@ -1204,6 +1276,11 @@ td small {
   font-weight: 700;
   font-size: 12px;
   border-bottom: 3px solid transparent;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+.tabs button:hover:not(.active) {
+  color: var(--text);
+  border-bottom-color: var(--border);
 }
 .tabs button.active {
   color: var(--green);
@@ -1726,16 +1803,21 @@ td small {
   justify-content: center;
   padding: 16px;
   z-index: 9990;
-  animation: modalFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: backdropFadeIn 0.2s ease-out;
 }
-@keyframes modalFadeIn {
+@keyframes backdropFadeIn {
   from {
     opacity: 0;
-    transform: scale(0.98);
   }
-  to {
-    opacity: 1;
-    transform: scale(1);
+}
+/* The dialog rises out of the dimmed page; the backdrop itself only fades. Modals stay centred. */
+.modal-backdrop > .modal-card {
+  animation: modalCardIn 0.24s var(--ease-out);
+}
+@keyframes modalCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
   }
 }
 .modal-card {
@@ -2245,13 +2327,18 @@ td small {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.15s ease;
+}
+.modal-close-btn {
+  transition: background-color 0.15s ease, transform 0.16s var(--ease-out);
+}
+.modal-close-btn:active {
+  transform: scale(0.92);
 }
 .modal-header-green .modal-close-btn:hover {
   background: rgba(255, 255, 255, 0.18);
 }
 .modal-header-danger {
-  background: #dc2626;
+  background: var(--danger);
   color: #ffffff;
 }
 .modal-header-danger h2 {
@@ -2473,7 +2560,6 @@ td small {
   font-size: 12px;
   padding: 10px 24px;
   cursor: pointer;
-  transition: all 0.15s ease;
 }
 .btn-primary {
   background: #005931;
@@ -2494,13 +2580,14 @@ td small {
   color: #191c1d;
 }
 .btn-danger {
-  background: #dc2626;
+  background: var(--danger);
   color: #ffffff;
-  border: none;
-  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.25);
+  border: 1px solid var(--danger);
+  box-shadow: 0 2px 6px rgba(197, 48, 48, 0.22);
 }
 .btn-danger:hover {
-  background: #b91c1c;
+  background: var(--danger-hover);
+  border-color: var(--danger-hover);
 }
 .field-group {
   display: flex;
@@ -2522,7 +2609,7 @@ td small {
   color: #3f4941;
 }
 .field-required {
-  color: #ef4444;
+  color: var(--danger);
   margin-left: 2px;
 }
 .field-badge {
@@ -2551,7 +2638,7 @@ td small {
   font-weight: 600;
   color: #191c1d;
   outline: none;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 .field-input:focus,
 .field-select:focus {
@@ -2569,7 +2656,7 @@ td small {
 }
 .field-error-msg {
   font-size: 11px;
-  color: #ef4444;
+  color: var(--danger);
   font-weight: 600;
 }
 .form-grid-two,
@@ -2712,7 +2799,10 @@ td small {
   font-weight: 600;
   color: #5b716b;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.16s var(--ease-out);
+}
+.map-floating-toolbar button:active {
+  transform: var(--press);
 }
 .map-floating-toolbar button:hover {
   background: #edf3f0;
@@ -2983,11 +3073,24 @@ td small {
   gap: 4px;
 }
 .pagination button {
+  min-width: 30px;
   border: 1px solid var(--border);
   background: #fff;
   border-radius: 8px;
   padding: 6px 9px;
   color: #64716a;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.16s var(--ease-out);
+}
+.pagination button:hover:not(:disabled):not(.active) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.pagination button:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.pagination button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .pagination button.active {
   background: var(--green);
@@ -3882,7 +3985,10 @@ td small {
 /* User Management: administrator accounts beside the read-only app users. */
 .user-directory-tabs {
   margin-bottom: 20px;
-  padding-bottom: 8px;
+}
+/* The tab strip is the whole card here, so its rule would only draw a sliver under the tabs. */
+.user-directory-tabs .tabs {
+  border-bottom: 0;
 }
 .badge-grey {
   background: #eef1ef;
@@ -3892,7 +3998,7 @@ td small {
   color: var(--danger);
 }
 .row-action-menu button.danger:hover:not(:disabled) {
-  background: #fdf0f0;
+  background: var(--danger-soft);
 }
 .row-action-menu button:disabled {
   color: #9aa6a0;
@@ -4040,7 +4146,7 @@ td small {
   gap: 8px 16px;
   margin: 12px -24px 0;
   padding: 8px 24px;
-  background: #f8f9fa;
+  background: var(--bg);
 }
 .dashboard-range {
   display: flex;
@@ -5222,4 +5328,70 @@ p.inspector-notice { margin: 10px 18px 0; padding: 8px 10px; border-radius: 10px
 .decision-legend-note small {
   color: var(--muted);
   font-size: 11px;
+}
+
+/* Keyboard focus: one visible ring for every control that does not draw its own. Zero specificity, so a
+   component's own :focus-visible style still wins. */
+:where(button, a[href], summary, [role="tab"], [role="menuitem"], [role="option"], select, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--green-2);
+  outline-offset: 2px;
+}
+.sidebar :where(a, button):focus-visible {
+  outline-color: #b6e6c5;
+}
+.dashboard-time-filter:hover {
+  border-color: #b9cdbf;
+}
+.dashboard-time-filter:focus-visible {
+  outline: none;
+  border-color: var(--green-2);
+  box-shadow: 0 0 0 3px rgba(12, 116, 65, 0.14);
+}
+/* Rows answer the pointer so the eye can follow a row to its "•••" menu. Colour only: no motion on a surface swept many times a day. */
+.table-wrap tbody tr:hover > td {
+  background-color: #fafcfb;
+}
+
+/* Reduced motion keeps the fades that explain what changed and drops the movement. */
+@media (prefers-reduced-motion: reduce) {
+  .btn:active:not(:disabled),
+  .press:active:not(:disabled),
+  .sidebar nav a:active,
+  .sidebar-toggle:active,
+  .minimized-avatar-btn:active,
+  .modal-close-btn:active,
+  .table-action:active,
+  .pagination button:active:not(:disabled),
+  .map-floating-toolbar button:active {
+    transform: none;
+  }
+  .modal-backdrop > .modal-card,
+  .row-action-menu,
+  .profile-popover {
+    animation: backdropFadeIn 0.15s ease-out;
+  }
+  .sidebar {
+    transition: none;
+  }
+}
+
+/* Locations directory: the shared table card, with the room its tree rows and "•••" menus need. */
+.locations-table-card {
+  overflow: visible;
+}
+.locations-table-heading {
+  align-items: center;
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--border);
+}
+.locations-table-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.locations-table th {
+  padding: 14px 20px;
+}
+.locations-table td {
+  border-bottom-color: #edf0ee;
 }

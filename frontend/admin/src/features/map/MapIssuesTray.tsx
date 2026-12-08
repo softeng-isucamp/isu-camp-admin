@@ -94,7 +94,7 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
               type="button"
               aria-label="Close issues tray"
               onClick={() => setOpen(false)}
-              className="grid h-6 w-6 place-items-center rounded-full text-base leading-none text-[#3f4941] hover:bg-[#edf3ef]"
+              className="grid h-6 w-6 place-items-center rounded-full text-base leading-none text-[#3f4941] hover:bg-[#edf3ef] press"
             >
               <span aria-hidden="true">×</span>
             </button>
@@ -126,7 +126,7 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
                     type="button"
                     aria-expanded={expanded}
                     onClick={() => setToggled((current) => ({ ...current, [group.kind]: !expanded }))}
-                    className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left font-extrabold text-[#191c1d] hover:bg-[#edf3ef]"
+                    className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left font-extrabold text-[#191c1d] hover:bg-[#edf3ef] press"
                   >
                     <span className={alert ? "text-amber-700" : "text-[#526359]"}><Chevron open={expanded} /></span>
                     <span className="flex-1">{group.label}</span>
@@ -181,7 +181,7 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
                                   aria-label={fix.label}
                                   title={fix.label}
                                   onClick={fix.onClick}
-                                  className="mr-2 shrink-0 rounded-full bg-[#005931] px-2.5 py-1 text-[10px] font-bold text-white shadow hover:bg-[#00472a]"
+                                  className="mr-2 shrink-0 rounded-full bg-[#005931] px-2.5 py-1 text-[10px] font-bold text-white shadow hover:bg-[#00472a] press"
                                 >
                                   {fix.shortLabel ?? fix.label}
                                 </button>

@@ -115,7 +115,7 @@ export function ToolRailDock({ activeTool, onSelectTool, onBrowseWalkingNetwork,
               aria-expanded="true"
               title="Minimize tools"
               onClick={() => { setMinimized(true); setPathwayOptionsOpen(false); }}
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-lg font-bold text-[#3f4941] hover:bg-[#edf3ef]"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-lg font-bold text-[#3f4941] hover:bg-[#edf3ef] press"
             >
               ⚊
             </button>
@@ -128,7 +128,7 @@ export function ToolRailDock({ activeTool, onSelectTool, onBrowseWalkingNetwork,
               type="button"
               role="menuitem"
               onClick={() => { onBrowseWalkingNetwork(); setPathwayOptionsOpen(false); }}
-              className="rounded-xl px-3 py-2 text-left text-xs font-bold text-[#264d3b] hover:bg-emerald-50"
+              className="rounded-xl px-3 py-2 text-left text-xs font-bold text-[#264d3b] hover:bg-emerald-50 press"
             >
               Browse Walking Network
             </button>
@@ -137,7 +137,7 @@ export function ToolRailDock({ activeTool, onSelectTool, onBrowseWalkingNetwork,
                 type="button"
                 role="menuitem"
                 onClick={() => { onSelectTool("pathway"); setPathwayOptionsOpen(false); }}
-                className="rounded-xl px-3 py-2 text-left text-xs font-bold text-[#264d3b] hover:bg-emerald-50"
+                className="rounded-xl px-3 py-2 text-left text-xs font-bold text-[#264d3b] hover:bg-emerald-50 press"
               >
                 {canAdd && can("edit") ? "Create or edit Pathway" : canAdd ? "Create Pathway" : "Edit Pathway"}
               </button>

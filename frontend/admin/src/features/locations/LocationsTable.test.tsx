@@ -106,7 +106,7 @@ describe("Locations screen table and hierarchy toggle validation", () => {
     await screen.findByRole("heading", { name: "Campus Locations" });
     await waitFor(() => expect(container.querySelectorAll("tbody tr").length).toBeGreaterThan(0));
     expect(container.querySelectorAll(".location-type-symbol").length).toBeGreaterThan(0);
-    expect(container.querySelector(".location-type-symbol")).toHaveStyle({ background: "#f3f4f6", opacity: "1" });
+    expect(container.querySelector(".location-type-symbol")).toHaveStyle({ background: "#f3f6f4", opacity: "1" });
     expect(screen.queryByLabelText("Positioned location")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Unpositioned location")).not.toBeInTheDocument();
     expect(screen.queryByText("Not positioned")).not.toBeInTheDocument();
@@ -479,7 +479,7 @@ describe("Locations screen table and hierarchy toggle validation", () => {
     renderLocations(["/locations?q=Unpositioned%20icon%20test"]);
     const row = await screen.findByRole("row", { name: /Unpositioned icon test/ });
     const icon = row.querySelector(".location-type-symbol");
-    expect(icon).toHaveStyle({ background: "#f3f4f6", opacity: "1" });
+    expect(icon).toHaveStyle({ background: "#f3f6f4", opacity: "1" });
     expect(icon).not.toHaveStyle({ filter: "grayscale(1)" });
     expect(icon?.querySelector("svg")).toHaveAttribute("stroke", "currentColor");
     expect(screen.queryByText("Not positioned")).not.toBeInTheDocument();

@@ -153,7 +153,7 @@ export function PathwayToolPanel({
               onClick={() => { setPathPoints((current) => selectedPathPointIndex === null
                 ? current.slice(0, -1)
                 : current.filter((_, index) => index !== selectedPathPointIndex)); setPathDraftDirty(true); }}
-              className="px-3 py-1.5 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] disabled:opacity-40 transition cursor-pointer"
+              className="px-3 py-1.5 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] disabled:opacity-40 transition press cursor-pointer"
             >
               {selectedPathPointIndex === null ? "Remove Last Point" : "Remove Selected Point"}
             </button>
@@ -161,7 +161,7 @@ export function PathwayToolPanel({
           <div className="flex items-center gap-2 mt-4 pt-3 border-t border-[#e1e3e4]">
             <button
               type="button"
-              className="px-3 py-2 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] transition cursor-pointer"
+              className="px-3 py-2 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] transition press cursor-pointer"
               onClick={onCancel}
             >
               Cancel
@@ -170,7 +170,7 @@ export function PathwayToolPanel({
               type="button"
               disabled={savingAction === "pathway"}
               onClick={handleSavePathShape}
-              className="px-5 py-2 bg-[#005931] hover:bg-[#004727] text-white rounded-full text-xs font-bold shadow transition cursor-pointer"
+              className="px-5 py-2 bg-[#005931] hover:bg-[#004727] text-white rounded-full text-xs font-bold shadow transition press cursor-pointer"
             >
               {savingAction === "pathway" && <Spinner size={12} />}
               {savingAction === "pathway" ? "Saving Pathway…" : provisionalPathwayId === activePathway.id ? "Save Pathway" : "Update Pathway"}
