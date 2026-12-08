@@ -882,18 +882,7 @@ export function Locations() {
         </div>
       </div>
 
-      <Card
-        className="filters"
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          gap: "16px",
-          padding: "20px 24px",
-          background: "#edf3f0",
-          borderRadius: "24px",
-          marginBottom: "20px",
-        }}
-      >
+      <Card className="filters locations-filters">
         <Field
           className="filters-search filters-search-stacked"
           label="SEARCH LOCATIONS"
@@ -907,24 +896,8 @@ export function Locations() {
         />
 
         {/* Filters and Actions Row */}
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "flex-end",
-            flexWrap: "wrap",
-            gap: "16px",
-            width: "100%",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "flex-end",
-              flexWrap: "wrap",
-              gap: "12px",
-            }}
-          >
+        <div className="locations-filter-row">
+          <div className="locations-filter-fields">
             <FilterCombobox
               label="TYPE"
               noun="types"
@@ -966,27 +939,10 @@ export function Locations() {
             />
           </div>
 
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "12px",
-              flexWrap: "wrap",
-            }}
-          >
+          <div className="locations-filter-actions">
             {can("add") && (
             <Button
-              style={{
-                height: "46px",
-                borderRadius: "999px",
-                padding: "0 24px",
-                background: "#005931",
-                color: "#fff",
-                fontWeight: 600,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-              }}
+              className="locations-add-button"
               onClick={() => {
                 photoLoadSequence.current += 1;
                 setLoadingPhotos(false);
@@ -1022,7 +978,7 @@ export function Locations() {
 
       <FeedbackStack messages={feedback.messages} onDismiss={feedback.dismiss} />
       {error && !dialog && (
-        <div className="error" role="alert" style={{ background: "#fdf0f0", color: "#c53030", padding: "10px 16px", borderRadius: "12px" }}>
+        <div className="inline-alert" role="alert">
           {error}
         </div>
       )}
@@ -1030,24 +986,24 @@ export function Locations() {
       {/* Success Dialogs */}
       {success && (
         <div className="modal-backdrop locations-overlay">
-          <div className="modal-card locations-modal-card" role="dialog" aria-modal="true" aria-labelledby="location-success-title" aria-describedby="location-success-description" style={{ background: "#fff", borderRadius: "28px", padding: "32px", width: "480px", maxWidth: "90%", textAlign: "center", boxShadow: "0 20px 25px -5px rgba(0,0,0,0.1)" }}>
-            <div style={{ width: "54px", height: "54px", background: "#d6ede0", color: "#0c7441", borderRadius: "50%", display: "grid", placeItems: "center", margin: "0 auto 16px" }}>
+          <div className="modal-card locations-modal-card locations-dialog locations-success-dialog" role="dialog" aria-modal="true" aria-labelledby="location-success-title" aria-describedby="location-success-description">
+            <div className="locations-dialog-glyph is-success">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="20 6 9 17 4 12" />
               </svg>
             </div>
-            <h2 id="location-success-title" tabIndex={-1} style={{ fontSize: "24px", color: "#191c1d", margin: "0 0 8px" }}>
+            <h2 id="location-success-title" tabIndex={-1} className="locations-dialog-title">
               {success.kind === "added" ? "Location added" : "Location updated"}
             </h2>
-            <p id="location-success-description" style={{ color: "#525c57", fontSize: "15px", margin: "0 0 24px" }}>
+            <p id="location-success-description" className="locations-dialog-copy">
               <strong>{success.name}</strong> was {success.kind === "added" ? "added" : "updated"}
               {success.building ? ` under ${success.building}${success.floor ? ` / ${success.floor}` : ""}.` : "."}
             </p>
-            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-              <Button style={{ width: "100%", height: "44px" }} onClick={() => navigate(success.indoor ? `/map-editor?indoorLocation=${encodeURIComponent(success.id)}${success.positioned ? "" : "&place=1"}` : `/map-editor?location=${encodeURIComponent(success.mapTargetId)}`)}>
+            <div className="locations-dialog-stack">
+              <Button className="w-full" onClick={() => navigate(success.indoor ? `/map-editor?indoorLocation=${encodeURIComponent(success.id)}${success.positioned ? "" : "&place=1"}` : `/map-editor?location=${encodeURIComponent(success.mapTargetId)}`)}>
                 {success.indoor ? success.positioned ? "View location on map" : "Place marker" : success.kind === "added" ? "Place on map" : "Edit position on map"}
               </Button>
-              <Button data-modal-initial variant="subtle" style={{ width: "100%", height: "44px" }} onClick={() => setSuccess(null)}>
+              <Button data-modal-initial variant="subtle" className="w-full" onClick={() => setSuccess(null)}>
                 Done
               </Button>
             </div>
@@ -1056,7 +1012,7 @@ export function Locations() {
       )}
 
       {/* Main Table Card */}
-      {listError && !dialog && <div className="error" role="alert" style={{ background: "#fdf0f0", color: "#a82727", padding: "10px 16px", borderRadius: "12px", marginBottom: "12px" }}>
+      {listError && !dialog && <div className="inline-alert" role="alert">
         {errorMessage(listError, "Campus locations couldn't be loaded. Please try again.")}
       </div>}
       <Card className="table-card locations-table-card">
@@ -1085,11 +1041,11 @@ export function Locations() {
 
         <ProgressBar active={isFetching && !isLoading} />
 
-        <div className="table-wrap" style={{ overflow: "visible", minHeight: "220px" }}>
+        <div className="table-wrap locations-table-wrap">
           {isLoading && !shownQuery.data ? (
             <LoadingState size={22}>Loading campus locations…</LoadingState>
           ) : listError ? (
-            <div role="alert" style={{ padding: "48px 24px", textAlign: "center", color: "#a82727" }}>
+            <div className="locations-table-unavailable" role="alert">
               Campus locations are unavailable. No location records were loaded.
             </div>
           ) : (
@@ -1113,21 +1069,20 @@ export function Locations() {
                   : matchingKeys.has(locationIdentityKey(item)));
                 const isContextBuilding = viewMode === "hierarchy" && isLocationContainer(item) && !matchingKeys.has(locationIdentityKey(item));
                 const isContextRow = isContextBuilding || (hasResultFocus && item.type === "Floor" && !isResultMatch);
-                const rowPadding = isContextRow ? "10px 20px" : "16px 20px";
                 return (
-                <tr key={locationIdentityKey(item)} className={[isContextBuilding && "location-context-building", isContextRow && "location-context-row", isResultMatch && "location-result-match"].filter(Boolean).join(" ")} style={{ color: isContextRow ? "#64716a" : undefined, borderBottom: "1px solid #edf0ee", transition: "background 0.15s" }}>
-                  <td colSpan={item.type === "Floor" ? 5 : undefined} style={{ padding: rowPadding }}>
-                    <div style={{ display: "flex", alignItems: "center", paddingLeft: `${level * 28}px` }}>
+                <tr key={locationIdentityKey(item)} className={[isContextBuilding && "location-context-building", isContextRow && "location-context-row", isResultMatch && "location-result-match"].filter(Boolean).join(" ")} >
+                  <td colSpan={item.type === "Floor" ? 5 : undefined}>
+                    <div className="location-name-cell" style={{ paddingLeft: `${level * 28}px` }}>
                       {/* Tree connector graphics */}
                       {level === 1 && (
-                        <div style={{ display: "flex", alignItems: "center", marginRight: "10px", width: "20px" }}>
-                          <div style={{ width: "14px", height: "30px", borderLeft: "2px solid #c9d6cf", borderBottom: "2px solid #c9d6cf", borderBottomLeftRadius: "6px", marginTop: "-16px" }} />
+                        <div className="location-tree-guide" aria-hidden="true">
+                          <div className="location-tree-elbow" />
                         </div>
                       )}
                       {level === 2 && (
-                        <div style={{ display: "flex", alignItems: "center", marginRight: "10px", width: "32px" }}>
-                          <div style={{ width: "2px", height: "48px", background: "#c9d6cf", marginRight: "12px", marginTop: "-16px" }} />
-                          <div style={{ width: "14px", height: "30px", borderLeft: "2px solid #c9d6cf", borderBottom: "2px solid #c9d6cf", borderBottomLeftRadius: "6px", marginTop: "-16px" }} />
+                        <div className="location-tree-guide is-deep" aria-hidden="true">
+                          <div className="location-tree-rail" />
+                          <div className="location-tree-elbow" />
                         </div>
                       )}
                       {hasChildren && (
@@ -1135,17 +1090,7 @@ export function Locations() {
                           type="button"
                           aria-label={isCollapsed ? `Expand ${item.name}` : `Collapse ${item.name}`}
                           onClick={() => toggleCollapse(item.id)}
-                          style={{
-                            background: "transparent",
-                            border: "none",
-                            cursor: "pointer",
-                            padding: "4px",
-                            marginRight: "6px",
-                            color: "#4c5751",
-                            fontSize: "12px",
-                            display: "grid",
-                            placeItems: "center",
-                          }}
+                          className="location-tree-toggle"
                         >
                           <svg
                             width="14"
@@ -1156,23 +1101,23 @@ export function Locations() {
                             strokeWidth="2.5"
                             strokeLinecap="round"
                             strokeLinejoin="round"
-                            style={{ transform: isCollapsed ? "rotate(-90deg)" : "rotate(0deg)", transition: "transform 0.15s" }}
+                            className={isCollapsed ? "is-collapsed" : undefined}
                           >
                             <polyline points="6 9 12 15 18 9" />
                           </svg>
                         </button>
                       )}
-                      <div className="location-type-symbol" aria-hidden="true" style={{ width: "34px", height: "34px", borderRadius: "10px", background: "#f3f6f4", display: "grid", placeItems: "center", marginRight: "12px", flexShrink: 0, opacity: 1 }}>
+                      <div className="location-type-symbol" aria-hidden="true">
                         <LocationTypeIcon type={item.type} classification={item.classification} />
                       </div>
                       <div>
-                        <strong style={{ display: "block", fontSize: "14px", fontWeight: isContextRow ? 500 : 700, color: isContextRow ? "#64716a" : "#151a17" }}>{item.name}</strong>
+                        <strong className="location-name">{item.name}</strong>
                         {item.type !== "Floor" && (
-                          <small style={{ color: "#64716a", fontSize: "12px" }}>{item.code}</small>
+                          <small className="location-code">{item.code}</small>
                         )}
                         {childSummary && <small className="group-count">{childSummary}</small>}
                         {level > 0 && item.floor && (
-                          <span style={{ display: "inline-block", marginTop: "5px", padding: "2px 8px", borderRadius: "999px", background: "#eef6f1", color: "#0c7441", fontSize: "11px", fontWeight: 600 }}>
+                          <span className="location-floor-pill">
                             {item.floor}
                           </span>
                         )}
@@ -1180,20 +1125,18 @@ export function Locations() {
                     </div>
                   </td>
                   {item.type !== "Floor" && <>
-                  <td style={{ padding: rowPadding }}>
+                  <td>
                     {isUnclassifiedPlace(item)
                       ? <Badge tone="grey">Unclassified</Badge>
-                      : <span style={{ display: "inline-block", padding: "4px 10px", borderRadius: "999px", fontSize: "12px", fontWeight: 500, background: isContextBuilding ? "#f3f6f4" : "#d6ede0", color: isContextBuilding ? "#64716a" : "#0c7441", whiteSpace: "nowrap" }}>
-                        {backendLocationType(item)}
-                      </span>}
+                      : <Badge tone={isContextBuilding ? "grey" : "green"}>{backendLocationType(item)}</Badge>}
                   </td>
-                  <td style={{ padding: rowPadding, color: isContextBuilding ? "#64716a" : "#151a17", fontSize: "14px" }}>
+                  <td className="location-function">
                     {item.function || "—"}
                   </td>
-                  <td style={{ padding: rowPadding }}>
+                  <td>
                     <Badge tone={isContextBuilding || item.status !== "Active" ? "grey" : "green"}>{item.status}</Badge>
                   </td>
-                  <td style={{ padding: rowPadding, textAlign: "right" }}>
+                  <td className="location-actions">
                     <RowActionMenu
                       label={`Actions for ${item.name}`}
                     >
@@ -1271,20 +1214,20 @@ export function Locations() {
       {/* Add / Edit Location Modal */}
       {((dialog === "add" && canAdd) || (dialog === "edit" && canEdit)) && (
         <div className="modal-backdrop locations-overlay">
-          <div className="modal-card locations-modal-card" role="dialog" aria-modal="true" aria-labelledby="location-form-title" aria-describedby="location-form-description" style={{ background: "#fff", borderRadius: "28px", overflow: "hidden", width: "720px", maxWidth: "95%", boxShadow: "0 20px 25px -5px rgba(0,0,0,0.1)" }}>
+          <div className="modal-card locations-modal-card locations-form-dialog" role="dialog" aria-modal="true" aria-labelledby="location-form-title" aria-describedby="location-form-description">
             {/* Top Green Banner */}
-            <div style={{ background: "#005931", color: "#fff", padding: "24px 30px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <div style={{ display: "flex", gap: "16px", alignItems: "center" }}>
-                <div style={{ width: "44px", height: "44px", borderRadius: "50%", background: "rgba(255,255,255,0.2)", display: "grid", placeItems: "center" }}>
+            <div className="locations-form-header">
+              <div className="locations-form-heading">
+                <div className="locations-form-badge">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M3 21h18M4 18h16M6 18V9M10 18V9M14 18V9M18 18V9M12 3l9 4.5H3L12 3z" />
                   </svg>
                 </div>
                 <div>
-                  <h2 id="location-form-title" tabIndex={-1} style={{ fontSize: "22px", fontWeight: "bold", margin: 0 }}>
+                  <h2 id="location-form-title" tabIndex={-1}>
                     {dialog === "add" ? "Add Location" : "Edit Location"}
                   </h2>
-                  <p id="location-form-description" style={{ margin: "4px 0 0", color: "#d6ede0", fontSize: "13px" }}>
+                  <p id="location-form-description">
                     {dialog === "add"
                       ? "Add a Room, Office, Laboratory, or Restroom under an existing Building."
                       : isChildType(draft.type)
@@ -1298,7 +1241,7 @@ export function Locations() {
                 aria-label="Close location dialog"
                 data-modal-initial
                 onClick={closeOverlay}
-                style={{ background: "rgba(255,255,255,0.2)", border: "none", color: "#fff", borderRadius: "50%", width: "36px", height: "36px", cursor: "pointer", display: "grid", placeItems: "center" }}
+                className="locations-form-close"
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <line x1="18" y1="6" x2="6" y2="18" />
@@ -1308,11 +1251,11 @@ export function Locations() {
             </div>
 
             {/* Form Body */}
-            <div className="locations-modal-body" style={{ padding: "28px 32px", display: "flex", flexDirection: "column", gap: "16px", maxHeight: "70vh", overflowY: "auto" }}>
+            <div className="locations-modal-body">
               {(error || bannerErrors.length > 0) && (
-                <div role="alert" tabIndex={-1} style={{ background: "#fdf0f0", color: "#c53030", padding: "10px 14px", borderRadius: "10px", fontSize: "13px" }}>
+                <div className="inline-alert" role="alert" tabIndex={-1}>
                   {error}
-                  {bannerErrors.length > 0 && <ul style={{ margin: error ? "6px 0 0" : 0, paddingLeft: "18px" }}>{bannerErrors.map(({ field, message }) => <li key={`${field}-${message}`}>{message}</li>)}</ul>}
+                  {bannerErrors.length > 0 && <ul className={error ? "inline-alert-list has-lead" : "inline-alert-list"}>{bannerErrors.map(({ field, message }) => <li key={`${field}-${message}`}>{message}</li>)}</ul>}
                 </div>
               )}
               <LocationDetailsFields
@@ -1328,7 +1271,7 @@ export function Locations() {
                 onChange={setDraft}
                 onTypeChange={(type) => setDraft(normalizeDraft(withLocationTypeOption(draft, type)))}
                 afterType={(isChildType(draft.type) || draft.parentId !== null) && (
-                <div className="locations-form-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px" }}>
+                <div className="locations-form-grid">
                   <ParentBuildingField
                     buildings={buildingOptions}
                     value={draft.parentId}
@@ -1339,7 +1282,7 @@ export function Locations() {
                       setDraft(normalizeDraft({ ...draft, parentId: parent?.id ?? null, building: parent?.name }));
                     }}
                   />
-                  {lockedParentId && <p style={{ gridColumn: "1 / -1", margin: "-8px 0 0", color: "#365047", fontSize: "12px" }}>This Building was selected from its quick-add action and is locked to preserve that context.</p>}
+                  {lockedParentId && <p className="locations-form-note">This Building was selected from its quick-add action and is locked to preserve that context.</p>}
                   {draft.type !== "Floor" && (
                     <div>
                       <SelectField
@@ -1403,7 +1346,7 @@ export function Locations() {
             </div>
 
             {/* Bottom Actions */}
-            <div style={{ padding: "18px 32px", borderTop: "1px solid #e5e7eb", display: "flex", justifyContent: "flex-end", gap: "12px" }}>
+            <div className="locations-form-actions">
               <Button variant="subtle" onClick={closeOverlay}>
                 Cancel
               </Button>
@@ -1418,9 +1361,9 @@ export function Locations() {
       {/* Delete Confirmation Modal */}
       {dialog === "remove" && canDelete && selected && (
         <div className="modal-backdrop locations-overlay">
-          <div className="modal-card locations-modal-card" role="dialog" aria-modal="true" aria-labelledby="location-delete-title" aria-describedby="location-delete-description" style={{ background: "#fff", borderRadius: "28px", padding: "32px", width: "460px", maxWidth: "90%", boxShadow: "0 20px 25px -5px rgba(0,0,0,0.1)" }}>
-            <div style={{ display: "flex", gap: "16px", alignItems: "center", marginBottom: "16px" }}>
-              <div style={{ width: "48px", height: "48px", borderRadius: "50%", background: "#fdf0f0", color: "#c53030", display: "grid", placeItems: "center", flexShrink: 0 }}>
+          <div className="modal-card locations-modal-card locations-dialog locations-delete-dialog" role="dialog" aria-modal="true" aria-labelledby="location-delete-title" aria-describedby="location-delete-description">
+            <div className="locations-dialog-lead">
+              <div className="locations-dialog-glyph is-danger">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
                   <line x1="12" y1="9" x2="12" y2="13" />
@@ -1428,22 +1371,22 @@ export function Locations() {
                 </svg>
               </div>
               <div>
-                <h2 id="location-delete-title" tabIndex={-1} style={{ fontSize: "20px", fontWeight: "bold", margin: 0, color: "#191c1d" }}>Delete location?</h2>
-                <strong style={{ display: "block", marginTop: "4px", color: "#191c1d", fontSize: "14px" }}>Delete {selected.name}?</strong>
-                <p id="location-delete-description" style={{ margin: "4px 0 0", color: "#525c57", fontSize: "14px" }}>
+                <h2 id="location-delete-title" tabIndex={-1} className="locations-dialog-title">Delete location?</h2>
+                <strong className="locations-dialog-subject">Delete {selected.name}?</strong>
+                <p id="location-delete-description" className="locations-dialog-copy">
                   {selectedChildren.length > 0
                     ? `This Building contains ${selectedChildren.length} associated Indoor Locations. Deleting this Building will permanently remove it and its child Locations. This action cannot be undone.`
                     : `This will permanently delete ${selected.name} from ${selected.building ?? "campus"}${selected.floor ? ` / ${selected.floor}` : ""}. This action cannot be undone.`}
                 </p>
               </div>
             </div>
-            {error && <div role="alert" aria-live="assertive" style={{ background: "#fdf0f0", color: "#c53030", padding: "10px 14px", borderRadius: "10px", fontSize: "13px", marginBottom: "16px" }}>{error}</div>}
+            {error && <div className="inline-alert" role="alert" aria-live="assertive">{error}</div>}
             <PasswordConfirmationField
               confirmation={passwordConfirmation}
               disabled={deleting}
               onSubmit={() => void remove()}
             />
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "12px", marginTop: "24px" }}>
+            <div className="locations-dialog-actions">
               <Button disabled={deleting || passwordConfirmation.confirming} data-modal-initial variant="subtle" onClick={closeOverlay}>
                 Cancel
               </Button>
@@ -1458,27 +1401,27 @@ export function Locations() {
       {/* View History Modal */}
       {dialog === "history" && selected && (
         <div className="modal-backdrop locations-overlay">
-          <div className="modal-card locations-modal-card" role="dialog" aria-modal="true" aria-labelledby="location-history-title" aria-describedby="location-history-description" style={{ background: "#fff", borderRadius: "28px", padding: "32px", width: "540px", maxWidth: "95%", boxShadow: "0 20px 25px -5px rgba(0,0,0,0.1)" }}>
-            <h2 id="location-history-title" tabIndex={-1} style={{ fontSize: "22px", fontWeight: "bold", margin: 0, color: "#191c1d" }}>Audit History</h2>
-            <p style={{ color: "#0c7441", fontWeight: 600, margin: "4px 0 2px" }}>{selected.name}</p>
-            <p id="location-history-description" style={{ color: "#64716a", fontSize: "13px", margin: "0 0 20px" }}>Record changes for this location.</p>
+          <div className="modal-card locations-modal-card locations-dialog locations-history-dialog" role="dialog" aria-modal="true" aria-labelledby="location-history-title" aria-describedby="location-history-description">
+            <h2 id="location-history-title" tabIndex={-1} className="locations-dialog-title">Audit History</h2>
+            <p className="locations-history-subject">{selected.name}</p>
+            <p id="location-history-description" className="locations-dialog-copy">Record changes for this location.</p>
 
-            <div style={{ border: "1px solid #e5e7eb", borderRadius: "16px", padding: "16px", display: "flex", flexDirection: "column", gap: "16px", maxHeight: "360px", overflowY: "auto" }}>
+            <div className="locations-history-list">
               {history?.items.length ? history.items.map((entry) => (
-                <div key={entry.id} style={{ display: "flex", gap: "12px" }}>
-                  <span style={{ color: "#0c7441", fontSize: "10px", marginTop: "4px" }}>●</span>
+                <div key={entry.id} className="locations-history-entry">
+                  <span className="locations-history-dot" aria-hidden="true" />
                   <div>
-                    <div style={{ fontSize: "12px", color: "#64716a" }}>{entry.createdAt}</div>
-                    <div style={{ fontSize: "13px", color: "#0c7441", fontWeight: 600 }}>{entry.actor}</div>
-                    <strong style={{ fontSize: "14px", color: "#191c1d", display: "block" }}>{entry.action}</strong>
-                    {entry.detail && <p style={{ fontSize: "12px", color: "#4c5751", margin: "2px 0 0" }}>{entry.detail}</p>}
+                    <div className="locations-history-when">{entry.createdAt}</div>
+                    <div className="locations-history-actor">{entry.actor}</div>
+                    <strong className="locations-history-action">{entry.action}</strong>
+                    {entry.detail && <p className="locations-history-detail">{entry.detail}</p>}
                   </div>
                 </div>
-              )) : <p style={{ margin: 0, color: "#64716a", fontSize: "13px" }}>No recorded changes for this location yet.</p>}
+              )) : <p className="locations-history-empty">No recorded changes for this location yet.</p>}
             </div>
 
-            <div style={{ marginTop: "24px", textAlign: "center" }}>
-              <Button variant="subtle" data-modal-initial style={{ width: "100%" }} onClick={closeOverlay}>
+            <div className="locations-dialog-actions">
+              <Button variant="subtle" data-modal-initial className="w-full" onClick={closeOverlay}>
                 Close
               </Button>
             </div>

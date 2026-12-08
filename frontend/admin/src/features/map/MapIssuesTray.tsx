@@ -203,7 +203,7 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
         aria-label={`Show map issues (${issues.length})`}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="pointer-events-auto col-start-2 row-start-2 flex items-center gap-2 self-end rounded-[24px] border border-amber-300 bg-amber-50/95 px-4 py-3 text-xs font-bold text-amber-950 shadow-lg"
+        className="pointer-events-auto col-start-2 row-start-2 flex items-center gap-2 self-end rounded-[24px] border border-amber-300 bg-amber-50/95 px-4 py-3 text-xs font-bold text-amber-950 shadow-lg press"
       >
         {hasAlert && (
           <span className="relative flex h-2 w-2" aria-hidden="true">

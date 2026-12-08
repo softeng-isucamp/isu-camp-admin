@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { PageIcon } from "../../components/PageIcon";
 import { Card, Badge, Empty, ProgressBar, Spinner } from "../../components/UI";
 import { services, USE_HTTP_API } from "../../services/api";
 import { errorMessage } from "../../services/errors";
@@ -44,15 +45,17 @@ export function Dashboard() {
 
   return (
     <div className="page dashboard">
-      <section className="hero">
+      <section className="page-hero">
+        <PageIcon name="dashboard" />
         <div>
-          <p className="eyebrow">KUMPAS ADMIN</p>
           <h1>Campus Overview</h1>
           <p>Campus data quality, location coverage, map setup, and recent admin activity.</p>
         </div>
-        <Link className="btn btn-primary" to="/locations">
-          Open Locations
-        </Link>
+        <div className="page-hero-actions">
+          <Link className="btn btn-pill btn-primary" to="/locations">
+            Open Locations
+          </Link>
+        </div>
       </section>
       <div className="dashboard-bar">
         <div className="dashboard-range">

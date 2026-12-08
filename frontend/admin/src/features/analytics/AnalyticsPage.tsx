@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Button, Card, Empty, ProgressBar, Spinner } from "../../components/UI";
+import { PageIcon } from "../../components/PageIcon";
 import { services, USE_HTTP_API } from "../../services/api";
 import { errorMessage } from "../../services/errors";
 import type { DashboardRange } from "../../types";
@@ -47,13 +48,15 @@ export function AnalyticsPage() {
 
   return (
     <div className="page analytics-page">
-      <section className="hero">
+      <section className="page-hero">
+        <PageIcon name="analytics" />
         <div>
-          <p className="eyebrow">KUMPAS ADMIN</p>
           <h1>Analytics</h1>
-          {!USE_HTTP_API && <p>Sample data (local mode).</p>}
+          <p>{USE_HTTP_API ? "Directory gaps, route coverage, and what people search for." : "Sample data (local mode)."}</p>
         </div>
-        <RangeSelect value={range} onChange={setRange} firstYear={data?.firstAnalyticsYear} disabled={isFetching} label="Search time range" />
+        <div className="page-hero-actions">
+          <RangeSelect value={range} onChange={setRange} firstYear={data?.firstAnalyticsYear} disabled={isFetching} label="Search time range" />
+        </div>
       </section>
       <ProgressBar active={isFetching && !isLoading} />
       {error && !data ? (
