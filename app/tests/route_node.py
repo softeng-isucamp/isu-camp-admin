@@ -286,40 +286,6 @@ def test_invalid_atomic_pathway_geometry_does_not_create_any_records(monkeypatch
     assert session.commits == 0
 
 
-def test_path_point_requires_an_existing_pathway_and_positive_unique_order(monkeypatch):
-    session = FakeSession()
-    monkeypatch.setattr(route_node_module.db, "session", session)
-    monkeypatch.setattr(route_node_module, "Pathway", type("Pathway", (), {"query": type("Query", (), {"get": staticmethod(lambda _id: None)})()}))
-
-    response = app_with_route_node_blueprint().test_client().post("/api/path-points", json={
-        "pathway_id": 9, "sequence_no": 0, "latitude": 16.72, "longitude": 121.69, "node_type": "Waypoint",
-    })
-
-    assert response.status_code == 400
-    assert "sequence_no must be a positive integer" == response.json["message"]
-    assert session.added == []
-
-
-def test_path_point_rejects_duplicate_order_within_its_pathway(monkeypatch):
-    session = FakeSession()
-    existing = object()
-    point_query = type(
-        "Query",
-        (),
-        {"filter_by": staticmethod(lambda **_values: type("Result", (), {"first": staticmethod(lambda: existing)})())},
-    )()
-    monkeypatch.setattr(route_node_module, "PathPoint", type("PathPoint", (), {"query": point_query}))
-    monkeypatch.setattr(route_node_module, "Pathway", type("Pathway", (), {"query": type("Query", (), {"get": staticmethod(lambda _id: object())})()}))
-    monkeypatch.setattr(route_node_module.db, "session", session)
-
-    response = app_with_route_node_blueprint().test_client().post("/api/path-points", json={
-        "pathway_id": 9, "sequence_no": 1, "latitude": 16.72, "longitude": 121.69, "node_type": "Waypoint",
-    })
-
-    assert response.status_code == 400
-    assert "already used" in response.json["message"]
-
-
 def test_pathway_delete_and_failed_update_roll_back_with_an_audit(monkeypatch):
     session = FakeSession()
     pathway = type("PathwayRecord", (), {"pathway_id": 9, "name": "Connector", "path_points": [], "allowed_modes": []})()
@@ -710,7 +676,7 @@ def test_create_pathway_rejects_a_self_connection(monkeypatch):
     assert "cannot be the same" in response.json["message"]
 
 
-def test_pathway_and_path_point_reject_unsupported_editor_enums(monkeypatch):
+def test_pathway_rejects_unsupported_editor_enums(monkeypatch):
     session = FakeSession()
     monkeypatch.setattr(
         route_node_module,
@@ -734,61 +700,7 @@ def test_pathway_and_path_point_reject_unsupported_editor_enums(monkeypatch):
             "path_type": "Trail",
         },
     )
-    path_point = client.post(
-        "/api/path-points",
-        json={
-            "pathway_id": 9,
-            "sequence_no": 1,
-            "latitude": 16.72,
-            "longitude": 121.69,
-            "node_type": "Marker",
-        },
-    )
 
     assert pathway.status_code == 400
     assert pathway.json["message"] == "path_type must be one of Road, Walkway"
-    assert path_point.status_code == 400
-    assert path_point.json["message"] == "node_type must be one of Waypoint"
 
-
-def test_create_path_point_persists_the_ordered_coordinate(monkeypatch):
-    session = FakeSession()
-
-    class FakePathPoint:
-        def __init__(self, **values):
-            self.point_id = 5
-            self.__dict__.update(values)
-
-        def to_dict(self):
-            return {
-                "point_id": self.point_id,
-                "pathway_id": self.pathway_id,
-                "sequence_no": self.sequence_no,
-                "latitude": self.latitude,
-                "longitude": self.longitude,
-            }
-
-    monkeypatch.setattr(route_node_module, "PathPoint", FakePathPoint)
-    monkeypatch.setattr(route_node_module, "Pathway", type("Pathway", (), {"query": type("Query", (), {"get": staticmethod(lambda _id: object())})()}))
-    monkeypatch.setattr(route_node_module.db, "session", session)
-
-    response = app_with_route_node_blueprint().test_client().post(
-        "/api/path-points",
-        json={
-            "pathway_id": 9,
-            "sequence_no": 2,
-            "latitude": 16.721,
-            "longitude": 121.691,
-            "node_type": "Waypoint",
-        },
-    )
-
-    assert response.status_code == 201
-    assert response.json["path_point"] == {
-        "point_id": 5,
-        "pathway_id": 9,
-        "sequence_no": 2,
-        "latitude": 16.721,
-        "longitude": 121.691,
-    }
-    assert session.commits == 1

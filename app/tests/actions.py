@@ -193,7 +193,6 @@ def test_actions_blueprint_exposes_registered_action_routes(monkeypatch):
 
     assert "/api/actions/locations" in paths
     assert "/api/actions/locations/<int:location_id>" in paths
-    assert "/api/actions/buildings/<int:building_id>/rooms" in paths
     # Building history comes from public.audit_log via
     # GET /api/locations/<id>/history. The route that read the dropped
     # public.building_history is gone and should not come back.

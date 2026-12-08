@@ -388,36 +388,3 @@ def save_map_draft():
         logger.exception("Failed to save map draft")
         return jsonify({"success": False, "message": "Failed to save map draft."}), 500
 
-
-@map_bp.route("/publish", methods=["POST"])
-def publish_map_revision():
-    """Record publication of the current validated map revision.
-
-    Open to every active administrator, deliberately, and none of the four
-    permissions gates it: publishing promotes work that is already saved, and
-    the saving is what each of those permissions was checked on. Requiring
-    "edit" here would leave an administrator who may add - and has just added
-    something through a route they are allowed to use - unable to put it live,
-    and would leave the portal showing a Publish button that always refuses.
-    """
-    _, error = admin_required()
-    if error:
-        return error
-
-    try:
-        data = request.get_json(silent=True) or {}
-        revision_id = data.get("revisionId") or data.get("revision_id")
-        log_audit(
-            "Admin",
-            None,
-            "publish revision",
-            "Map",
-            revision_id,
-            "Map revision published",
-        )
-        db.session.commit()
-        return jsonify({"success": True, "message": "Map revision published."}), 200
-    except Exception:
-        db.session.rollback()
-        logger.exception("Failed to publish map revision")
-        return jsonify({"success": False, "message": "Failed to publish map revision."}), 500

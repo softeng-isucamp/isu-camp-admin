@@ -6,11 +6,8 @@ from auth import admin_required, permission_error
 from extensions import db
 from model.audit_log import AuditLog
 from model.building import (
-    CAN_CONTAIN_LOCATIONS,
-    LEGACY_CLASSIFICATION,
     PARENT_MUST_HOLD_LOCATIONS,
     PLACE_CLASSIFICATIONS,
-    RECLASSIFY_WOULD_STRAND_LOCATIONS,
     UNSUPPORTED_CLASSIFICATION,
     Building,
 )

@@ -5,11 +5,8 @@ from flask import Blueprint, Response, jsonify, request
 from auth import admin_required, permission_error, reauth_required
 from extensions import db
 from model.building import (
-    CAN_CONTAIN_LOCATIONS,
-    LEGACY_CLASSIFICATION,
     PARENT_MUST_HOLD_LOCATIONS,
     PLACE_CLASSIFICATIONS,
-    RECLASSIFY_WOULD_STRAND_LOCATIONS,
     UNSUPPORTED_CLASSIFICATION,
     Building,
 )
@@ -286,82 +283,6 @@ def list_locations():
     except Exception:
         logger.exception("Failed to list locations")
         return jsonify({"success": False, "message": "Failed to list locations."}), 500
-
-@actions_bp.route("/buildings/<int:building_id>/rooms", methods=["POST"])
-def add_room_to_building(building_id):
-
-    admin, error = admin_required()
-    if error: return error
-
-    if denied := permission_error(admin, "add"):
-        return denied
-
-    try:
-        records, buildings = _all_locations(), _all_buildings()
-    except Exception:
-        return jsonify({"success": False, "message": "Failed to add room."}), 500
-
-    building = next(
-        (item for item in buildings if item.building_id == building_id),
-        None
-    )
-
-    if building is None:
-        return jsonify({
-            "success": False,
-            "message": "Building not found."
-        }), 404
-
-    data = _request_payload()
-
-    data["type"] = "Room"
-    data["parentId"] = building_id
-
-    values, error = _validate(data, records, buildings)
-    if error: return error
-
-    gallery_change, cover_last_upload, error = _photo_change()
-    if error: return error
-
-    try:
-        floor_id = (
-            _resolve_floor(Floor, db.session, building_id, values["floor_number"]).floor_id
-            if values["floor_number"] is not None
-            else None
-        )
-
-        location = Location(
-            building_id=building_id,
-            floor_id=floor_id,
-            type_id=values["type_id"],
-            location_code=values["code"],
-            location_name=values["name"],
-            description=values["description"],
-            keywords=values["keywords"],
-            status=values["status"],
-        )
-
-        db.session.add(location)
-        db.session.flush()
-        gallery_error = apply_gallery(location, gallery_change, cover_last_upload)
-        if gallery_error:
-            db.session.rollback()
-            return _validation_error({"photo": gallery_error})
-        log_audit("Admin", None, "create", "Location", location.location_id, location.location_name)
-        db.session.commit()
-
-        return jsonify(
-            _location_dto(location, buildings, _all_floors())
-        ), 201
-
-    except Exception:
-        logger.exception("Failed to add room")
-        db.session.rollback()
-
-        return jsonify({
-            "success": False,
-            "message": "Failed to add room."
-        }), 500
 
 @actions_bp.route("/locations/<int:location_id>", methods=["PUT"])
 def edit_location(location_id):

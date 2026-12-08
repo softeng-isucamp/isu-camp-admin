@@ -137,11 +137,6 @@ def signed_in(app, admin_id=1, confirmed=True):
     return client
 
 
-def stored_permissions(app, admin_id=1):
-    with app.app_context():
-        return db.session.get(Admin, admin_id).permissions
-
-
 # ==========================================
 # ONE WRITE PER SWITCH
 # ==========================================
@@ -156,14 +151,10 @@ WRITES = {
     "add": {
         "create a location":
             lambda client: client.post("/api/locations", json={}),
-        "add a room to a building":
-            lambda client: client.post("/api/actions/buildings/1/rooms", json={}),
         "create a route node":
             lambda client: client.post("/api/route-nodes", json={"latitude": 16.72, "longitude": 121.69}),
         "create a pathway":
             lambda client: client.post("/api/pathways", json={"source_node_id": 1, "destination_node_id": 2, "path_type": "Walkway"}),
-        "create a path point":
-            lambda client: client.post("/api/path-points", json={"pathway_id": 1, "sequence_no": 1, "latitude": 16.72, "longitude": 121.69, "node_type": "Waypoint"}),
         "convert a path point to a route node":
             lambda client: client.post("/api/pathways/1/convert-point", json={"sequence_no": 1}),
     },
@@ -174,10 +165,6 @@ WRITES = {
             lambda client: client.put("/api/route-nodes/1", json={"name": "North Gate"}),
         "edit a pathway":
             lambda client: client.put("/api/pathways/1", json={"name": "Main Walk"}),
-        "edit a path point":
-            lambda client: client.put("/api/path-points/1", json={"latitude": 16.72, "longitude": 121.69}),
-        "reshape a pathway":
-            lambda client: client.put("/api/pathways/1/points", json={"path_points": []}),
     },
     "delete": {
         "delete a location":
@@ -188,8 +175,6 @@ WRITES = {
             lambda client: client.delete("/api/route-nodes/1"),
         "delete a pathway":
             lambda client: client.delete("/api/pathways/1"),
-        "delete a path point":
-            lambda client: client.delete("/api/path-points/1"),
     },
     "changeUserStatus": {
         "deactivate an app user":
@@ -661,17 +646,6 @@ def test_an_invalid_footprint_is_still_a_validation_error(app):
     assert "buildings[0].points" in response.json["fields"]
 
 
-def test_publishing_is_open_to_every_active_administrator(app):
-    """It promotes work that is already saved, and the saving is what each
-    permission was checked on."""
-
-    add_admin(app, dict(ALL_OFF))
-
-    response = signed_in(app).post("/api/map/publish", json={"revisionId": "7"})
-
-    assert response.status_code == 200
-
-
 # ==========================================
 # COMPOSITE NETWORK WRITES
 # ==========================================
@@ -719,73 +693,6 @@ def vertices(*latitudes):
         {"latitude": latitude, "longitude": 121.60, "node_type": "Waypoint"}
         for latitude in latitudes
     ]
-
-
-def test_reshaping_a_pathway_with_more_vertices_needs_only_edit(app):
-    """The vertices this stores are new records, and dropping one removes a
-    record, but the operation is one Edit Pathway and is authorized as one."""
-
-    add_network(app, points=2)
-    add_admin(app, only("edit"))
-
-    response = signed_in(app).put("/api/pathways/1/points", json={
-        "path_points": vertices(16.71, 16.72, 16.73, 16.74),
-    })
-
-    assert response.status_code == 200
-    assert shape_of(app) == [(1, 16.71), (2, 16.72), (3, 16.73), (4, 16.74)]
-
-
-def test_reshaping_a_pathway_with_fewer_vertices_needs_only_edit(app):
-    add_network(app, points=4)
-    add_admin(app, only("edit"))
-
-    response = signed_in(app).put("/api/pathways/1/points", json={
-        "path_points": vertices(16.71),
-    })
-
-    assert response.status_code == 200
-    assert shape_of(app) == [(1, 16.71)]
-
-
-def test_reshaping_a_pathway_to_no_vertices_needs_only_edit(app):
-    add_network(app, points=3)
-    add_admin(app, only("edit"))
-
-    response = signed_in(app).put("/api/pathways/1/points", json={"path_points": []})
-
-    assert response.status_code == 200
-    assert shape_of(app) == []
-
-
-def test_a_refused_reshape_leaves_the_whole_shape_unchanged(app):
-    add_network(app, points=3)
-    add_admin(app, without("edit"))
-    before = shape_of(app)
-
-    response = signed_in(app).put("/api/pathways/1/points", json={
-        "path_points": vertices(16.71, 16.72, 16.73, 16.74, 16.75),
-    })
-
-    assert response.status_code == 403
-    assert response.json["code"] == "PERMISSION_DENIED"
-    assert shape_of(app) == before
-
-
-def test_add_alone_cannot_reshape_a_pathway(app):
-    """Even though reshaping stores new vertex records: the operation is an
-    edit, and which records it may touch is decided from the pathway in the URL."""
-
-    add_network(app, points=2)
-    add_admin(app, only("add"))
-    before = shape_of(app)
-
-    response = signed_in(app).put("/api/pathways/1/points", json={
-        "path_points": vertices(16.71, 16.72, 16.73),
-    })
-
-    assert response.status_code == 403
-    assert shape_of(app) == before
 
 
 def test_creating_a_pathway_with_its_vertices_needs_only_add(app):
@@ -846,22 +753,6 @@ def test_a_refused_conversion_leaves_the_graph_unchanged(app):
         assert db.session.get(Pathway, 1).status == "active"
         assert RouteNode.query.count() == 2
         assert Pathway.query.count() == 1
-
-
-def test_a_standalone_vertex_write_is_still_judged_on_its_own(app):
-    """Which is why reshaping has its own route: an Edit Pathway reconciled
-    one vertex at a time would need "add" for a pathway that gained one."""
-
-    add_network(app, points=1)
-    add_admin(app, only("edit"))
-
-    response = signed_in(app).post("/api/path-points", json={
-        "pathway_id": 1, "sequence_no": 2,
-        "latitude": 16.73, "longitude": 121.60, "node_type": "Waypoint",
-    })
-
-    assert response.status_code == 403
-    assert response.json["code"] == "PERMISSION_DENIED"
 
 
 # ==========================================

@@ -92,7 +92,6 @@ class FakeAdmin:
     is_active = auth_module.Admin.is_active
     is_superadmin = auth_module.Admin.is_superadmin
     permissions_dto = auth_module.Admin.permissions_dto
-    may = auth_module.Admin.may
 
     def __init__(self, username=None, password=None, gmail=None, id=None, status="active",
                  role="admin", alternative_email=None, permissions=None):
