@@ -22,7 +22,13 @@ export interface PopoverPlacement {
  * only answers to the viewport.
  */
 export function fitPlacement(popover: HTMLElement): PopoverPlacement {
-  const rect = popover.getBoundingClientRect();
+  const box = popover.getBoundingClientRect();
+  // A popover with an entrance animation is measured on its first frame, while it is still scaled down
+  // from its top edge. Its layout size (offsetWidth/Height) is the size it settles at, so the flip
+  // decision uses that; the top edge and the right edge (row menus scale from the top right) hold still.
+  const width = popover.offsetWidth || box.width;
+  const height = popover.offsetHeight || box.height;
+  const rect = { top: box.top, right: box.right, bottom: box.top + height, width, height };
   const anchor = (popover.offsetParent ?? popover.parentElement)?.getBoundingClientRect();
   const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
   const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
