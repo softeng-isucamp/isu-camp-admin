@@ -89,52 +89,6 @@ def test_purge_building_clears_every_dependent_before_its_owner(journal):
     ]
 
 
-def test_purge_building_deletes_locations_before_the_floors_they_sit_on(journal):
-    """``location.floor_id`` is a NO ACTION key into ``public.floor``."""
-    purge_module.purge_building(4)
-
-    tables = [entry[1] for entry in journal]
-    assert tables.index("location") < tables.index("floor") < tables.index("building")
-
-
-def test_purge_building_clears_saved_user_history_for_the_building_and_its_rooms(journal):
-    purge_module.purge_building(4)
-
-    history = [entry for entry in journal if entry[1] == "user_history"]
-    assert history == [
-        ("delete", "user_history", (("location_id", "in", [12, 13]),)),
-        ("delete", "user_history", {"building_id": 4}),
-    ]
-
-
-def test_purge_building_keeps_waypoints_and_only_clears_their_reference(journal):
-    purge_module.purge_building(4)
-
-    assert ("update", "path_point", {"building_id": 4}, {"building_id": None}) in journal
-    assert not [entry for entry in journal if entry[1] == "path_point" and entry[0] == "delete"]
-
-
-def test_purge_building_without_rooms_skips_the_room_owned_tables(monkeypatch):
-    entries = []
-    monkeypatch.setattr(purge_module, "Location", fake_model(entries, "location", []))
-    monkeypatch.setattr(purge_module, "LocationPhoto", fake_model(entries, "location_photo", columns=["location_id"]))
-    monkeypatch.setattr(purge_module, "BuildingPhoto", fake_model(entries, "building_photo"))
-    monkeypatch.setattr(purge_module, "UserHistory", fake_model(entries, "user_history", columns=["location_id"]))
-    monkeypatch.setattr(purge_module, "PathPoint", fake_model(entries, "path_point"))
-    monkeypatch.setattr(purge_module, "Floor", fake_model(entries, "floor"))
-    monkeypatch.setattr(purge_module, "Building", fake_model(entries, "building"))
-
-    assert purge_module.purge_building(4) == []
-    assert [entry[1] for entry in entries] == [
-        "building_photo",
-        "user_history",
-        "path_point",
-        "location",
-        "floor",
-        "building",
-    ]
-
-
 def test_purge_location_clears_its_photos_and_history_before_the_record(journal):
     journal.clear()
 

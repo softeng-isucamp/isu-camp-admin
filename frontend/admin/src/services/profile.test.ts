@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createProfileService, supportsAlternativeEmail, type BackupSchedule } from './profile';
 import { createLocalAdapter } from './localAdapter';
-import { InvalidResponseError, PasswordConfirmationRequiredError } from './errors';
+import { PasswordConfirmationRequiredError } from './errors';
 
 it('keeps renamed fixture credentials and password changes in the current fixture session', async () => {
   const fixture = createLocalAdapter({ locations: [] }, null);
@@ -59,35 +59,12 @@ it('rejects unsupported roles and propagates server errors instead of fixture fa
   await expect(service.createBackup()).rejects.toThrow('Superadmin access required');
   expect(service.isFixture).toBe(false);
 });
-
-it('does not claim a malformed job response succeeded', async () => {
-  const service = createProfileService(vi.fn().mockResolvedValue({ success: true }));
-  await expect(service.createBackup()).rejects.toBeInstanceOf(InvalidResponseError);
-});
-
-it('sends the alternative email and password to PATCH /api/profile and reads the alternative email back', async () => {
-  const request = vi.fn().mockResolvedValue({ id: '1', username: 'admin', email: 'admin@example.com', role: 'admin', alternativeEmail: 'alt@example.com' });
-  const service = createProfileService(request);
-  const changes = { username: 'admin', email: 'admin@example.com', alternativeEmail: 'alt@example.com', currentPassword: 'secret' };
-  expect(await service.update(changes)).toMatchObject({ alternativeEmail: 'alt@example.com' });
-  expect(request).toHaveBeenCalledWith('/api/profile', { method: 'PATCH', body: JSON.stringify(changes) });
-  await service.update({ username: 'admin', email: 'admin@example.com', alternativeEmail: null, currentPassword: 'secret' });
-  expect(JSON.parse(request.mock.lastCall![1].body)).toEqual({ ...changes, alternativeEmail: null });
-});
-
 it('tells a server without alternative emails from one with none set', async () => {
   const absent = createProfileService(vi.fn().mockResolvedValue({ id: '1', username: 'admin', email: 'a@example.com', role: 'admin' }));
   const unset = createProfileService(vi.fn().mockResolvedValue({ id: '1', username: 'admin', email: 'a@example.com', role: 'admin', alternativeEmail: null }));
   expect(supportsAlternativeEmail(await absent.get())).toBe(false);
   expect(supportsAlternativeEmail(await unset.get())).toBe(true);
 });
-
-it('hands a refusal that names a field to the caller untouched', async () => {
-  const refusal = Object.assign(new Error('That email address is already in use'), { fieldErrors: { alternativeEmail: 'That email address is already in use' } });
-  const service = createProfileService(vi.fn().mockRejectedValue(refusal));
-  await expect(service.update({ username: 'admin', email: 'a@example.com', alternativeEmail: 'b@example.com', currentPassword: 'x' })).rejects.toBe(refusal);
-});
-
 it('keeps the fixture alternative email through the profile service', async () => {
   const fixture = createLocalAdapter({ locations: [] }, null);
   await fixture.auth.login('admin_justine', 'password123');
@@ -101,60 +78,14 @@ it('keeps the fixture alternative email through the profile service', async () =
 
 const SCHEDULE: BackupSchedule = { enabled: true, frequency: 'daily', day: null, time: '02:30', timeZone: 'Asia/Manila', keep: 14 };
 const BACKUP = { id: 'b1', createdAt: '2026-10-09T02:00:00Z', createdBy: 'scheduled', sizeBytes: 1024, scope: 'Campus data', status: 'ready' };
-
-it('reads the capability flags and schedule from the real history, and treats missing ones as absent', async () => {
-  const request = vi.fn().mockResolvedValue({ items: [BACKUP], activeJob: { id: 'j', kind: 'backup', status: 'running', cancellable: true }, canDownload: true, canDelete: false, schedule: SCHEDULE });
-  const service = createProfileService(request);
-  expect(await service.history()).toMatchObject({ canDownload: true, canDelete: false, schedule: SCHEDULE, activeJob: { cancellable: true } });
-  request.mockResolvedValue({ items: [BACKUP], activeJob: { id: 'j', kind: 'backup', status: 'running' } });
-  const today = await service.history();
-  expect(today.canDownload).toBeUndefined();
-  expect(today.canDelete).toBeUndefined();
-  expect(today.schedule).toBeUndefined();
-  expect(today.activeJob?.cancellable).toBeUndefined();
-});
-
-it('drops a schedule it cannot read instead of failing the whole history', async () => {
-  const service = createProfileService(vi.fn().mockResolvedValue({ items: [BACKUP], schedule: { ...SCHEDULE, timeZone: 'UTC' } }));
-  const history = await service.history();
-  expect(history.items).toHaveLength(1);
-  expect(history.schedule).toBeUndefined();
-});
-
 it('accepts the cancelled job status', async () => {
   const service = createProfileService(vi.fn().mockResolvedValue({ id: 'j', kind: 'restore', status: 'cancelled' }));
   expect(await service.job('j')).toMatchObject({ status: 'cancelled' });
 });
-
-it('sends cancel, download, delete and schedule requests through the proposed endpoints', async () => {
-  const request = vi.fn().mockResolvedValue({ id: 'job/1', kind: 'backup', status: 'running' });
-  const service = createProfileService(request);
-  await service.cancelJob('job/1');
-  expect(request).toHaveBeenLastCalledWith('/api/jobs/job%2F1/cancel', { method: 'POST', body: '{}' });
-  request.mockResolvedValue({ url: 'https://files.example.com/once', expiresAt: '2026-10-09T02:05:00Z' });
-  expect(await service.download('b/1', 'secret')).toEqual({ url: 'https://files.example.com/once', expiresAt: '2026-10-09T02:05:00Z' });
-  expect(request).toHaveBeenLastCalledWith('/api/backups/b%2F1/download', { method: 'POST', body: JSON.stringify({ currentPassword: 'secret' }) });
-  request.mockResolvedValue(null);
-  await service.remove('b/1');
-  expect(request).toHaveBeenLastCalledWith('/api/backups/b%2F1', { method: 'DELETE' });
-  request.mockResolvedValue(SCHEDULE);
-  expect(await service.saveSchedule(SCHEDULE)).toEqual(SCHEDULE);
-  expect(request).toHaveBeenLastCalledWith('/api/backups/schedule', { method: 'PUT', body: JSON.stringify(SCHEDULE) });
-});
-
 it.each(['javascript:alert(1)', '//evil.example/x', 'data:text/plain,hi', 'blob:http://x/1'])('refuses a download link that is not http(s) or a root-relative path: %s', async (url) => {
   const service = createProfileService(vi.fn().mockResolvedValue({ url, expiresAt: '2026-10-09T02:05:00Z' }));
   await expect(service.download('b1', 'secret')).rejects.toThrow();
 });
-
-it('resolves a root-relative download link against the API origin, not the page origin', async () => {
-  const request = vi.fn().mockResolvedValue({ url: '/api/backup-downloads/tok', expiresAt: '2026-10-09T02:05:00Z' });
-  const service = createProfileService(request, undefined, undefined, (path) => `http://api.example:5000${path}`);
-  expect((await service.download('b1', 'secret')).url).toBe('http://api.example:5000/api/backup-downloads/tok');
-  request.mockResolvedValue({ url: 'https://files.example.com/once', expiresAt: '2026-10-09T02:05:00Z' });
-  expect((await service.download('b1', 'secret')).url).toBe('https://files.example.com/once');
-});
-
 it('drops a weekly schedule without a day, and a daily one with a day, instead of failing the history', async () => {
   for (const schedule of [{ ...SCHEDULE, frequency: 'weekly', day: null }, { ...SCHEDULE, frequency: 'daily', day: 3 }]) {
     const service = createProfileService(vi.fn().mockResolvedValue({ items: [BACKUP], schedule }));

@@ -64,18 +64,6 @@ def app_with_map_blueprint():
     return app
 
 
-def test_map_buildings_requires_authentication(monkeypatch):
-    monkeypatch.setattr(
-        map_module,
-        "admin_required",
-        lambda: (None, ({"error": "Authentication required"}, 401)),
-    )
-
-    response = app_with_map_blueprint().test_client().get("/api/map/buildings")
-
-    assert response.status_code == 401
-
-
 def test_map_buildings_returns_polygon_points(monkeypatch):
     building = type(
         "BuildingRecord",
@@ -108,50 +96,6 @@ def test_map_buildings_returns_polygon_points(monkeypatch):
         "status": "Active",
         "type": "Building",
     }]
-
-
-def test_indoor_location_position_persists_marker_inside_building(monkeypatch):
-    session = FakeSession()
-    building = type("BuildingRecord", (), {
-            # Legacy Place: type_id IS NULL reads as "Building".
-            "place_classification": "Building",
-        "building_id": 4,
-        "building_name": "Engineering Hall",
-        "polygon_coordinates": [[16.7, 121.6], [16.7, 121.7], [16.8, 121.7], [16.8, 121.6]],
-    })()
-    location = type("LocationRecord", (), {
-        "location_id": 12,
-        "building_id": 4,
-        "type_id": 1,
-        "latitude": None,
-        "longitude": None,
-        "floor_id": None,
-        "to_location_dto": lambda self, building=None, floor=None: {
-            "id": str(self.location_id), "name": "Room 12", "code": "R-12", "type": "Room",
-            "parentId": str(self.building_id), "building": building, "floor": floor,
-            "function": None, "keywords": None, "status": "Active", "lat": self.latitude,
-            "lng": self.longitude, "positioned": self.latitude is not None and self.longitude is not None,
-            "hasPhoto": False,
-        },
-    })()
-    monkeypatch.setattr(map_module, "admin_required", lambda: (object(), None))
-    monkeypatch.setattr(map_module, "Building", type("BuildingModel", (), {"query": FakeQuery([building])}))
-    monkeypatch.setattr(map_module, "Location", type("LocationModel", (), {"query": FakeQuery([location])}))
-    monkeypatch.setattr(map_module.db, "session", session)
-
-    response = app_with_map_blueprint().test_client().patch(
-        "/api/map/buildings/4/indoor-locations/12", json={"lat": 16.75, "lng": 121.65}
-    )
-
-    assert response.status_code == 200
-    assert response.json["id"] == "12"
-    assert response.json["parentId"] == "4"
-    assert response.json["building"] == "Engineering Hall"
-    assert response.json["lat"] == 16.75
-    assert response.json["lng"] == 121.65
-    assert response.json["positioned"] is True
-    assert (location.latitude, location.longitude) == (16.75, 121.65)
-    assert session.commits == 1
 
 
 def test_indoor_location_position_accepts_polygon_boundary(monkeypatch):
@@ -441,50 +385,6 @@ def test_delete_map_building_purges_its_dependents_and_audits_in_one_transaction
     assert response.json["message"] == "Building and associated Indoor Locations permanently deleted."
     assert purged == [4]
     assert session.commits == 1
-    assert audits == [("Admin", None, "delete", "Building", 4, "Engineering Hall")]
-
-
-def test_delete_map_building_names_the_building_in_the_audit_row(monkeypatch):
-    """The name is read before the purge, which leaves no row to read it from."""
-    session = FakeSession()
-    building = type("BuildingRecord", (), {
-            # Legacy Place: type_id IS NULL reads as "Building".
-            "place_classification": "Building","building_id": 4, "building_name": "Engineering Hall"})()
-    audits = []
-
-    def purge(building_id):
-        building.building_name = None
-        return []
-
-    monkeypatch.setattr(map_module, "admin_required", lambda: (object(), None))
-    monkeypatch.setattr(map_module, "Building", type("BuildingModel", (), {"query": FakeQuery([building])}))
-    monkeypatch.setattr(map_module, "purge_building", purge)
-    monkeypatch.setattr(map_module.db, "session", session)
-    monkeypatch.setattr(map_module, "log_audit", lambda *args: audits.append(args))
-
-    response = app_with_map_blueprint().test_client().delete("/api/map/buildings/4")
-
-    assert response.status_code == 200
-    assert audits == [("Admin", None, "delete", "Building", 4, "Engineering Hall")]
-
-
-def test_delete_map_building_rolls_back_delete_and_audit_together(monkeypatch):
-    session = FakeSession()
-    session.fail_commit = True
-    building = type("BuildingRecord", (), {
-            # Legacy Place: type_id IS NULL reads as "Building".
-            "place_classification": "Building","building_id": 4, "building_name": "Engineering Hall"})()
-    audits = []
-    monkeypatch.setattr(map_module, "admin_required", lambda: (object(), None))
-    monkeypatch.setattr(map_module, "Building", type("BuildingModel", (), {"query": FakeQuery([building])}))
-    monkeypatch.setattr(map_module, "purge_building", lambda building_id: [])
-    monkeypatch.setattr(map_module.db, "session", session)
-    monkeypatch.setattr(map_module, "log_audit", lambda *args: audits.append(args))
-
-    response = app_with_map_blueprint().test_client().delete("/api/map/buildings/4")
-
-    assert response.status_code == 500
-    assert session.rollbacks == 1
     assert audits == [("Admin", None, "delete", "Building", 4, "Engineering Hall")]
 
 

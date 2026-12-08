@@ -2287,6 +2287,16 @@ td small {
   background: #edf2ef;
   color: #191c1d;
 }
+.btn-danger {
+  background: var(--danger);
+  color: #ffffff;
+  border: 1px solid var(--danger);
+  box-shadow: 0 2px 6px rgba(197, 48, 48, 0.22);
+}
+.btn-danger:hover {
+  background: var(--danger-hover);
+  border-color: var(--danger-hover);
+}
 .field-group {
   display: flex;
   flex-direction: column;

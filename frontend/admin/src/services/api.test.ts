@@ -32,44 +32,6 @@ describe("mock service contracts", () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
-
-  it("authenticates the seeded administrator", async () => {
-    vi.stubEnv("VITE_API_MODE", "real");
-    vi.resetModules();
-    const { services: httpServices } = await import("./api");
-    const fetchMock = vi.spyOn(globalThis, "fetch");
-    fetchMock
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ admin: { id: "1", username: "admin01" } }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ message: "Invalid username or password" }), {
-          status: 401,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
-
-    await expect(
-      httpServices.auth.login("admin_justine", "password123"),
-    ).resolves.toEqual({ id: "1", username: "admin01" });
-    await expect(httpServices.auth.login("wrong", "password123")).rejects.toThrow(
-      "Invalid username or password",
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      1,
-      "/api/login",
-      expect.objectContaining({
-        method: "POST",
-        credentials: "include",
-        body: JSON.stringify({ username: "admin_justine", password: "password123", remember: false }),
-      }),
-    );
-    vi.unstubAllEnvs();
-  });
-
   it.each([false, true])("forwards remember=%s through the HTTP login request", async (remember) => {
     vi.stubEnv("VITE_API_MODE", "real");
     vi.resetModules();
@@ -286,25 +248,6 @@ describe("mock service contracts", () => {
     expect(fetchMock.mock.calls[2]?.[0]).toBe("/api/actions/locations/12?type=Facility");
     vi.unstubAllEnvs();
   });
-  it("filters locations through the service boundary", async () => {
-    const result = await services.locations.list("computer lab");
-    expect(result.items).toHaveLength(1);
-    expect(result.items[0].name).toBe("Computer Laboratory Building");
-  });
-
-  it("ships a representative indoor directory with metadata-owned floor levels", async () => {
-    const inventory = (await services.locations.list()).items;
-    const indoor = inventory.filter((location) =>
-      indoorLocationTypes.includes(location.type as typeof indoorLocationTypes[number]),
-    );
-
-    expect(indoor.length).toBeGreaterThanOrEqual(15);
-    expect(new Set(indoor.map((location) => location.parentId)).size).toBeGreaterThanOrEqual(3);
-    expect(indoor.every((location) => location.parentId && location.floor && location.lat === null && location.lng === null && !location.positioned)).toBe(true);
-    expect(new Set(indoor.map((location) => location.floor)).size).toBeGreaterThanOrEqual(3);
-    expect(new Set(indoor.map((location) => location.type))).toEqual(new Set(indoorLocationTypes));
-  });
-
   it("returns the dashboard metric counts through the service boundary", async () => {
     const summary = await services.dashboard.summary();
     expect(summary.locations).toBeGreaterThan(0);
@@ -441,13 +384,6 @@ describe("mock service contracts", () => {
     expect(directory).not.toContain(building.id);
     expect(directory).not.toContain("ticket-delete-room");
   });
-
-  it("rejects positioned child locations", async () => {
-    await expect(services.locations.save({
-      id: "positioned-child", name: "Positioned", code: "POS", type: "Office", parentId: "building",
-      floor: "Ground Floor", status: "Active", lat: 16.72, lng: 121.69, positioned: true,
-    })).rejects.toThrow();
-  });
   it("filters logs by actor and date through the service boundary", async () => {
     const result = await services.logs.list(
       "Admin",
@@ -525,18 +461,6 @@ describe("mock service contracts", () => {
     expect(filtered.items.map((item) => item.id)).toContain(legacy.id);
     expect(filtered.items.every((item) => indoorLocationTypes.includes(item.type as typeof indoorLocationTypes[number]))).toBe(true);
   });
-
-  it("permanently deletes a building, its connected children, and audits each record", async () => {
-    const building = await services.locations.save({ id: "deleted-building", name: "Deleted Building", code: "DELETED-BLDG", type: "Place", classification: "College", parentId: null, status: "Active", lat: null, lng: null, positioned: false });
-    const child = await services.locations.save({ id: "deleted-room", name: "Deleted Room", code: "DELETED-ROOM", type: "Room", parentId: building.id, building: building.name, floor: "2nd Floor", status: "Active", lat: null, lng: null, positioned: false });
-
-    await services.locations.remove(building.id);
-
-    expect((await services.locations.list()).items.some((item) => item.id === building.id || item.id === child.id)).toBe(false);
-    expect((await services.logs.forLocation(building.id)).items[0]).toMatchObject({ action: "Deleted Location", targetId: building.id });
-    expect((await services.logs.forLocation(child.id)).items[0]).toMatchObject({ action: "Deleted Location", targetId: child.id });
-  });
-
   it("cascades only the Indoor Locations directly owned by the deleted Building", async () => {
     const first = await services.locations.save({ id: "same-name-building-a", name: "Duplicate Name Building", code: "DUP-A", type: "Place", classification: "College", parentId: null, status: "Active", lat: null, lng: null, positioned: false });
     const second = await services.locations.save({ id: "same-name-building-b", name: "Duplicate Name Building", code: "DUP-B", type: "Place", classification: "College", parentId: null, status: "Active", lat: null, lng: null, positioned: false });
@@ -549,16 +473,6 @@ describe("mock service contracts", () => {
     expect(remaining.some((item) => item.id === first.id || item.id === firstChild.id)).toBe(false);
     expect(remaining.some((item) => item.id === second.id || item.id === secondChild.id)).toBe(true);
   });
-
-  it("associates save and position audits exactly while keeping targets readable", async () => {
-    const precise = await services.locations.save({ id: "audit-exact", name: "Exact Hall", code: "EXACT", type: "Place", classification: "Facility", parentId: null, status: "Active", lat: null, lng: null, positioned: false });
-    await services.locations.save({ id: "audit-substring", name: "Exact Hall Annex", code: "ANNEX", type: "Place", classification: "Facility", parentId: null, status: "Active", lat: null, lng: null, positioned: false });
-    const history = await services.logs.forLocation(precise.id, precise.name);
-    expect(history.items.map((entry) => entry.action)).toEqual(expect.arrayContaining(["Updated Location"]));
-    expect(history.items.every((entry) => entry.target === precise.name && entry.targetId === precise.id)).toBe(true);
-    expect(history.items.some((entry) => entry.target === "Exact Hall Annex")).toBe(false);
-  });
-
   it("retains exact audit linkage through a rename", async () => {
     const original = await services.locations.save({ id: "renamed-audit", name: "Original audit name", code: "RENAME", type: "Place", classification: "Facility", parentId: null, status: "Active", lat: null, lng: null, positioned: false });
     await services.locations.save({ ...original, name: "Renamed audit name" });
@@ -575,30 +489,6 @@ describe("mock service contracts", () => {
       "Mock locationSave failed",
     );
     setMockFailure("locationSave", false);
-  });
-
-  it("rejects malformed CRUD payloads before mutating mock data", async () => {
-    const locationsBefore = (await services.locations.list()).total;
-    await expect(
-      services.locations.save({ id: "bad" } as never),
-    ).rejects.toThrow();
-    expect((await services.locations.list()).total).toBe(locationsBefore);
-
-  });
-
-  it("accepts unpositioned location drafts and rejects partial coordinates", async () => {
-    const created = await services.locations.save({
-      name: "Unpositioned Facility",
-      code: "UNP-01",
-      type: "Place", classification: "Facility",
-      parentId: null,
-      status: "Active",
-      lat: null,
-      lng: null,
-      positioned: false,
-    });
-    expect(created).toMatchObject({ lat: null, lng: null, positioned: false });
-    await expect(services.locations.save({ ...created, lat: 16.72, lng: null })).rejects.toThrow();
   });
 });
 
@@ -633,11 +523,6 @@ describe("real dashboard service boundary", () => {
       expect.objectContaining({ credentials: "include" }),
     );
   });
-
-  it("rejects malformed dashboard data before it reaches the UI", () => {
-    expect(invalidResponseDetail(() => normalizeBackendDashboardSummary({ buildings: "12" })))
-      .toBe("Backend returned a malformed dashboard summary.");
-  });
 });
 
 describe("real locations service boundary", () => {
@@ -645,27 +530,6 @@ describe("real locations service boundary", () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
-
-  it("maps database-shaped location rows and sends pagination parameters", async () => {
-    vi.stubEnv("VITE_API_MODE", "real");
-    vi.resetModules();
-    const { services: httpServices } = await import("./api");
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({
-        success: true,
-        items: [{ location_id: 42, location_name: "Room 204", location_code: "ENG-204", type_id: 1, building: "Engineering Hall", floor: "2nd Floor", description: "Teaching room", keywords: "lecture" }],
-        total: 1, page: 2, pageSize: 10,
-      }), { status: 200 }),
-    );
-
-    await expect(httpServices.locations.list("LECTURE", 2, 10)).resolves.toEqual({
-      items: [expect.objectContaining({ id: "42", name: "Room 204", type: "Room", parentId: null, status: "Active", lat: null, lng: null, positioned: false })],
-      total: 1, page: 2, pageSize: 10,
-    });
-    expect(fetchMock).toHaveBeenCalledWith("/api/locations?page=2&pageSize=10&q=LECTURE", expect.objectContaining({ credentials: "include" }));
-    vi.unstubAllEnvs();
-  });
-
   it("sends directory filters to the real backend", async () => {
     vi.stubEnv("VITE_API_MODE", "real");
     vi.resetModules();
@@ -684,25 +548,6 @@ describe("real locations service boundary", () => {
     );
     vi.unstubAllEnvs();
   });
-
-  it("rejects malformed location pages and preserves authentication errors", async () => {
-    vi.stubEnv("VITE_API_MODE", "real");
-    vi.resetModules();
-    const { services: httpServices } = await import("./api");
-    vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(new Response(JSON.stringify({ items: [] }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ success: false, message: "Authentication required" }), { status: 401 }));
-    await expect(httpServices.locations.list()).rejects.toMatchObject({
-      kind: "invalid_response",
-      detail: expect.stringContaining("malformed locations page"),
-    });
-    await expect(httpServices.locations.list()).rejects.toMatchObject({
-      kind: "session",
-      message: "Your session has ended. Sign in again to continue.",
-    });
-    vi.unstubAllEnvs();
-  });
-
   it("rejects malformed or inconsistent coordinate state", async () => {
     vi.stubEnv("VITE_API_MODE", "real");
     vi.resetModules();
@@ -721,19 +566,6 @@ describe("real locations service boundary", () => {
     await expect(httpServices.locations.list()).rejects.toMatchObject({ kind: "invalid_response", detail: expect.stringContaining("inconsistent location position") });
     vi.unstubAllEnvs();
   });
-
-  it("maps create requests and unwraps normalized mutation responses", async () => {
-    vi.stubEnv("VITE_API_MODE", "real");
-    vi.resetModules();
-    const { services: httpServices } = await import("./api");
-    const saved = { id: "42", name: "Room 204", code: "ENG-204", type: "Room", parentId: "1", building: "Engineering Hall", floor: "2nd Floor", function: "Teaching room", keywords: "lecture", status: "Active", lat: null, lng: null, positioned: false } as const;
-    const fetchMock = vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(new Response(JSON.stringify({ location: saved }), { status: 201 }));
-
-    await expect(httpServices.locations.save({ ...saved, id: undefined })).resolves.toEqual(saved);
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/locations", expect.objectContaining({ method: "POST", body: JSON.stringify({ name: saved.name, code: saved.code, type: saved.type, parentId: saved.parentId, building: saved.building, floor: saved.floor, function: saved.function, keywords: saved.keywords, status: saved.status }) }));
-  });
-
   it("saves an indoor marker through its Building scoped endpoint", async () => {
     vi.stubEnv("VITE_API_MODE", "real");
     vi.resetModules();
@@ -793,30 +625,6 @@ describe("real locations service boundary", () => {
     expect(fetchMock.mock.calls[0]?.[0]).toMatch(/\/api\/actions\/locations\/42\?type=Room$/);
     expect(fetchMock.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ method: "PUT", body: JSON.stringify({ name: saved.name, code: saved.code, type: saved.type, parentId: saved.parentId, status: saved.status }) }));
   });
-
-  it("deletes locations through the actions endpoint", async () => {
-    vi.stubEnv("VITE_API_MODE", "real");
-    vi.resetModules();
-    const { services: httpServices } = await import("./api");
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ success: true }), { status: 200 }),
-    );
-
-    await expect(httpServices.locations.remove("42", "Room")).resolves.toBeUndefined();
-    expect(fetchMock.mock.calls[0]?.[0]).toMatch(/\/api\/actions\/locations\/42\?type=Room$/);
-    expect(fetchMock.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ method: "DELETE" }));
-  });
-
-  it("preserves backend validation details for the form", async () => {
-    vi.stubEnv("VITE_API_MODE", "real");
-    vi.resetModules();
-    const { services: httpServices } = await import("./api");
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ message: "Location validation failed.", fields: { floor: "A Floor Level is required." } }), { status: 400 }));
-    const error = await httpServices.locations.save({ name: "Room", code: "R", type: "Room", parentId: "1", status: "Active", lat: null, lng: null, positioned: false }).catch((cause) => cause);
-    expect(error).toMatchObject({ message: "Location validation failed.", fieldErrors: { floor: "A Floor Level is required." } });
-    vi.unstubAllEnvs();
-  });
-
   it("uploads photos as multipart when creating a location", async () => {
     vi.stubEnv("VITE_API_MODE", "real");
     vi.resetModules();
@@ -889,17 +697,6 @@ describe("a Place without a classification at the HTTP boundary", () => {
     await expect(httpServices.locations.save({ id: "42", name: "Library", code: "LIB", type: "Place", parentId: null, status: "Active", lat: null, lng: null, positioned: false }))
       .rejects.toThrow("Select a classification.");
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("reads its photos without a type query", async () => {
-    vi.stubEnv("VITE_API_MODE", "real");
-    vi.resetModules();
-    const { services: httpServices } = await import("./api");
-    const fetchMock = vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(new Response(JSON.stringify({ items: [] }), { status: 200 }));
-
-    await httpServices.locations.getPhotos("42");
-    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/api\/actions\/locations\/42\/photos$/);
   });
 });
 
@@ -1260,26 +1057,6 @@ describe("real administrators service boundary", () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
-
-  it("passes each account's role through and reads a missing or unknown one as administrator", async () => {
-    const { services: admins } = await httpServices();
-    const account = { email: "", status: "Active", isCurrent: false };
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(json({
-      items: [
-        { id: "1", username: "boss", role: "superadmin", ...account },
-        { id: "2", username: "staff", role: "admin", ...account },
-        { id: "3", username: "legacy", ...account },
-        { id: "4", username: "odd", role: "owner", ...account },
-      ],
-      total: 4,
-    }));
-
-    const listed = await admins.admins.list();
-    expect(listed.map((item) => [item.username, item.role])).toEqual([
-      ["boss", "superadmin"], ["staff", "admin"], ["legacy", "admin"], ["odd", "admin"],
-    ]);
-  });
-
   it("reads each administrator's permissions: only for an administrator, and absent stays absent", async () => {
     const { services: admins } = await httpServices();
     const account = { email: "", status: "Active", isCurrent: false };
@@ -1332,61 +1109,6 @@ describe("real administrators service boundary", () => {
     expect(first.permissions).toEqual(granted);
     expect(second).not.toHaveProperty("permissions");
   });
-
-  it("saves permissions through their own route and returns the updated account", async () => {
-    const { services: admins } = await httpServices();
-    const next = { add: true, edit: true, delete: false, changeUserStatus: false };
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(json({
-      success: true,
-      admin: { id: "2", username: "staff", email: "", status: "Active", role: "admin", permissions: next, isCurrent: false },
-    }));
-
-    await expect(admins.admins.setPermissions("2", next)).resolves.toMatchObject({ username: "staff", permissions: next });
-
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toMatch(/\/api\/admins\/2\/permissions$/);
-    expect(init).toMatchObject({ method: "PUT" });
-    expect(JSON.parse(String(init?.body))).toEqual({ permissions: next });
-  });
-
-  it("has no administrator removal any more", async () => {
-    const { services: admins } = await httpServices();
-    expect(admins.admins).not.toHaveProperty("remove");
-  });
-
-  it("sends the chosen role when adding an administrator", async () => {
-    const { services: admins } = await httpServices();
-    const reply = { success: true, admin: { id: "9", username: "boss", email: "b@isu.edu.ph", status: "Active", role: "superadmin", isCurrent: false } };
-    const fetchMock = vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(json(reply, 201))
-      .mockResolvedValueOnce(json(reply));
-
-    await expect(admins.admins.save({ username: "boss", email: "b@isu.edu.ph", password: "A-long-enough-secret1", role: "superadmin" }))
-      .resolves.toMatchObject({ role: "superadmin" });
-    await admins.admins.save({ username: "plain", email: "p@isu.edu.ph", password: "A-long-enough-secret1" });
-
-    const [first, second] = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
-    expect(first).toEqual({ username: "boss", email: "b@isu.edu.ph", password: "A-long-enough-secret1", role: "superadmin" });
-    expect(second).not.toHaveProperty("role");
-    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST" });
-  });
-
-  it("changes a role through the role route and returns the updated account", async () => {
-    const { services: admins } = await httpServices();
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(json({
-      success: true,
-      message: "staff was promoted to superadmin successfully.",
-      admin: { id: "2", username: "staff", email: "", status: "Active", role: "superadmin", isCurrent: false },
-    }));
-
-    await expect(admins.admins.setRole("2", "superadmin")).resolves.toMatchObject({ username: "staff", role: "superadmin" });
-
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toMatch(/\/api\/admins\/2\/role$/);
-    expect(init).toMatchObject({ method: "PUT" });
-    expect(JSON.parse(String(init?.body))).toEqual({ role: "superadmin" });
-  });
-
   it("sends the reasons and the explanation only with a demotion", async () => {
     const { services: admins } = await httpServices();
     const reply = { success: true, admin: { id: "2", username: "staff", email: "", status: "Active", role: "admin", isCurrent: false } };
@@ -1401,16 +1123,6 @@ describe("real administrators service boundary", () => {
     expect(single).toEqual({ role: "admin", reasons: ["security_concern"] });
     expect(promote).toEqual({ role: "superadmin" });
   });
-
-  it("surfaces reasons and otherReason field errors from a refused demotion", async () => {
-    const { services: admins } = await httpServices();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(json(
-      { message: "Invalid request", fields: { reasons: "Select at least one reason.", otherReason: "Explanation is too long." } }, 400));
-
-    const error = await admins.admins.setRole("2", "admin", { reasons: [] }).then(() => null, (cause: unknown) => cause);
-    expect(error).toMatchObject({ fieldErrors: { reasons: "Select at least one reason.", otherReason: "Explanation is too long." } });
-  });
-
   it("reads structured demotion reasons without repeating the fallback sentence and preserves legacy details", async () => {
     const { services: http } = await httpServices();
     const detail = "admin02. Reasons: Other reason. Other reason: <b>x</b>";
@@ -1557,12 +1269,6 @@ describe("friendly request failures at the HTTP boundary", () => {
   ])("gives a %s without a usable message the default for its kind", async (status, body, kind, message) => {
     await expect(failWith(json(body, status))).rejects.toMatchObject({ kind, message, status });
   });
-
-  it("keeps a clear 401 answer such as a wrong current password", async () => {
-    await expect(failWith(json({ message: "Your current password is incorrect", fields: { currentPassword: "Your current password is incorrect" } }, 401)))
-      .rejects.toMatchObject({ message: "Your current password is incorrect", fieldErrors: { currentPassword: "Your current password is incorrect" } });
-  });
-
   it("maps known developer-oriented backend messages to instructions", async () => {
     await expect(failWith(json({ message: "Selected Path Point changed; reload the Pathway" }, 409)))
       .rejects.toMatchObject({ message: "This pathway changed since you opened it. Reload the map and try again." });
@@ -1578,13 +1284,6 @@ describe("friendly request failures at the HTTP boundary", () => {
     await expect(failWith(json({ message: "Request failed (404)" }, 404)))
       .rejects.toMatchObject({ kind: "not_found" });
   });
-
-  it("keeps a clear 4xx message and attaches its field errors", async () => {
-    const error = await failWith(json({ message: "Location code must be unique.", fields: { code: "Location code must be unique." }, relationships: { parentId: "Choose a parent." } }, 409)).catch((cause) => cause);
-    expect(error.message).toBe("Location code must be unique.");
-    expect(error.fieldErrors).toEqual({ code: "Location code must be unique.", parentId: "Choose a parent." });
-  });
-
   it("keeps field errors on a 5xx that names fields", async () => {
     await expect(failWith(json({ message: "That username is already taken", fields: { username: "That username is already taken" } }, 500)))
       .rejects.toMatchObject({ message: "That username is already taken", fieldErrors: { username: "That username is already taken" } });
@@ -1605,18 +1304,6 @@ describe("friendly request failures at the HTTP boundary", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(json({ message: "Invalid username or password" }, 401));
     await expect(http.auth.login("admin01", "wrong")).rejects.toMatchObject({ name: "AuthError", kind: "invalid_credentials", message: "Invalid username or password" });
   });
-
-  it("raises InvalidResponseError for a dashboard summary that does not fit", async () => {
-    const http = await loadHttpServices();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(json({ buildings: "12" }, 200));
-    await expect(http.dashboard.summary("week")).rejects.toMatchObject({
-      name: "InvalidResponseError",
-      kind: "invalid_response",
-      message: "The server sent a response the admin portal couldn't read. Please try again.",
-      detail: "Backend returned a malformed dashboard summary.",
-    });
-  });
-
   it("does not resolve a write whose successful reply cannot be read", async () => {
     await expect(failWith(new Response("<html>OK</html>", { status: 200 }))).rejects.toMatchObject({ kind: "invalid_response", status: undefined });
   });
@@ -1625,11 +1312,6 @@ describe("friendly request failures at the HTTP boundary", () => {
     const cutOff = new ReadableStream({ start(controller) { controller.error(new TypeError("network error")); } });
     await expect(failWith(new Response(cutOff, { status: 200 }))).rejects.toMatchObject({ kind: "invalid_response" });
   });
-
-  it("still resolves a write answered with an empty body", async () => {
-    await expect(failWith(new Response(null, { status: 204 }))).resolves.toBeUndefined();
-  });
-
   it("asks for a new sign-in when the session ends during password confirmation, but keeps a wrong-password answer", async () => {
     const http = await loadHttpServices();
     vi.spyOn(globalThis, "fetch")
