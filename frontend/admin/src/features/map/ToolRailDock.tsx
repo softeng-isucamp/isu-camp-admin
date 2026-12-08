@@ -203,9 +203,9 @@ export function ToolInterruptionDialog({ currentTool, requestedTool, onSuspend, 
         <h2 id="tool-interruption-title" className="mt-1 text-xl font-extrabold text-[#17231d]">Switch to {requested.label}?</h2>
         <p className="mt-2 text-sm leading-6 text-[#526158]">Keep this provisional geometry to resume later, continue editing it now, or discard it before switching tools.</p>
         <div className="mt-5 flex flex-col gap-2">
-          <button type="button" onClick={onSuspend} className="rounded-xl bg-[#005931] px-4 py-3 text-sm font-extrabold text-white press">Keep Draft for Later (Suspend)</button>
-          <button type="button" onClick={onContinue} className="rounded-xl border border-[#cad5ce] px-4 py-3 text-sm font-extrabold text-[#263b30] press">Continue Editing</button>
-          <button type="button" onClick={onDiscard} className="rounded-xl px-4 py-2.5 text-sm font-bold text-red-700 press">Discard Geometry</button>
+          <button type="button" onClick={onSuspend} className="w-full rounded-xl bg-[#005931] px-4 py-3 text-sm font-extrabold text-white press">Keep Draft for Later (Suspend)</button>
+          <button type="button" onClick={onContinue} className="w-full rounded-xl border border-[#cad5ce] px-4 py-3 text-sm font-extrabold text-[#263b30] press">Continue Editing</button>
+          <button type="button" onClick={onDiscard} className="w-full rounded-xl px-4 py-2.5 text-sm font-bold text-red-700 press">Discard Geometry</button>
         </div>
       </div>
     </div>

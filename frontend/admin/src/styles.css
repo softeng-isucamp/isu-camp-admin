@@ -23,6 +23,15 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --press: scale(0.97);
+  /* Full-width controls give only a little, or they visibly shrink away from their edges. */
+  --press-wide: scale(0.99);
+}
+/* Reduced motion: every press reads these two variables, so turning them off here covers all of them. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --press: none;
+    --press-wide: none;
+  }
 }
 * {
   box-sizing: border-box;
@@ -533,10 +542,9 @@ main {
 .press:active:not(:disabled) {
   transform: var(--press);
 }
-/* A full-width control only gives a little, or it visibly shrinks away from its edges. */
 .press.w-full:active:not(:disabled),
 .btn.w-full:active:not(:disabled) {
-  transform: scale(0.99);
+  transform: var(--press-wide);
 }
 .press {
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease,
@@ -742,14 +750,19 @@ main {
   gap: 12px;
 }
 .dashboard-time-filter {
-  /* Sits beside pill buttons in a page header, so it takes their height and shape. */
+  /* Sits beside pill buttons in a page header, so it takes their height and shape, and draws the
+     same thin chevron as the filter dropdowns instead of the browser's arrow. */
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2364716a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19 9l-7 7-7-7'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
   height: 38px;
-  padding: 0 30px 0 16px;
+  padding: 0 34px 0 16px;
   border: 1px solid var(--border);
   border-radius: 999px;
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
-  background: #fff;
+  background-color: #fff;
   color: #3f5148;
   font: inherit;
   font-size: 11px;
@@ -5322,19 +5335,6 @@ p.inspector-notice { margin: 10px 18px 0; padding: 8px 10px; border-radius: 10px
 
 /* Reduced motion keeps the fades that explain what changed and drops the movement. */
 @media (prefers-reduced-motion: reduce) {
-  .btn:active:not(:disabled),
-  .press:active:not(:disabled),
-  .press.w-full:active:not(:disabled),
-  .btn.w-full:active:not(:disabled),
-  .sidebar nav a:active,
-  .sidebar-toggle:active,
-  .minimized-avatar-btn:active,
-  .modal-close-btn:active,
-  .table-action:active,
-  .pagination button:active:not(:disabled),
-  .map-floating-toolbar button:active {
-    transform: none;
-  }
   .modal-backdrop > .modal-card,
   .dialog-overlay > .dialog-card,
   .row-action-menu,
@@ -5378,13 +5378,6 @@ p.inspector-notice { margin: 10px 18px 0; padding: 8px 10px; border-radius: 10px
   .filter-clear, .parent-building-clear, .feedback-dismiss, .graph-info, .menu-btn,
   .filter-chip button):active:not(:disabled) {
   transform: var(--press);
-}
-@media (prefers-reduced-motion: reduce) {
-  :is(.inspector-icon-button, .inspector-primary-action, .inspector-secondary-action, .photo-choose, .photo-toggle,
-    .filter-clear, .parent-building-clear, .feedback-dismiss, .graph-info, .menu-btn,
-    .filter-chip button):active:not(:disabled) {
-    transform: none;
-  }
 }
 
 /* Locations: the filter card, directory rows and the page's own dialogs, on the portal's tokens. */
@@ -5761,8 +5754,5 @@ p.inspector-notice { margin: 10px 18px 0; padding: 8px 10px; border-radius: 10px
 @media (prefers-reduced-motion: reduce) {
   .location-tree-toggle svg {
     transition: none;
-  }
-  .locations-form-close:active {
-    transform: none;
   }
 }
