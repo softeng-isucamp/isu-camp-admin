@@ -386,7 +386,6 @@ const localAdapter = createLocalAdapter(
   !USE_HTTP_API && typeof sessionStorage !== "undefined" ? sessionStorage : null,
 );
 const mapLocations = locations;
-const mapBuildings = generatedMapFixture ? generatedMapFixture.buildings : buildings;
 const mapNodes = generatedMapFixture ? generatedMapFixture.nodes : routeNodes;
 const mapPathways = generatedMapFixture ? generatedMapFixture.pathways : pathways;
 const normalizeMapPathway = (pathway: Pathway): Pathway => {
@@ -540,16 +539,6 @@ const serializeRouteNode = (node: Omit<RouteNode, "id">, status = node.status?.t
     status,
   };
 };
-
-const pathPointWritePayload = (pathwayId: number, sequenceNo: number, [latitude, longitude]: [number, number]) => ({
-  pathway_id: pathwayId,
-  sequence_no: sequenceNo,
-  latitude,
-  longitude,
-  node_type: "Waypoint",
-  status: "active",
-});
-
 /** Path Points are replaced in one request that commits or rolls back whole, so a refusal leaves the pathway as it was. */
 const actionablePathPointError = (pathwayId: string, cause: unknown) => {
   if (cause instanceof RequestError && (cause.kind === "session" || cause.kind === "outcome_unknown" || cause.kind === "invalid_response")) return cause;
@@ -749,22 +738,6 @@ const failIfConfigured = (key: FailureKey) => {
 // ==========================================
 
 export interface Services {
-  network: {
-    snapshot(): Promise<NetworkSnapshot>;
-    buildings(): Promise<NetworkBuilding[]>;
-    routeNodes(): Promise<NetworkRouteNode[]>;
-    pathways(): Promise<NetworkPathway[]>;
-    saveBuilding(building: BuildingWriteRequest): Promise<NetworkBuilding>;
-    saveRouteNode(node: RouteNodeWriteRequest): Promise<NetworkRouteNode>;
-    associateEntrance(nodeId: string, buildingId: string): Promise<NetworkRouteNode>;
-    clearEntranceAssociation(nodeId: string): Promise<NetworkRouteNode>;
-    savePathway(pathway: PathwayWriteRequest): Promise<NetworkPathway>;
-    closePathway(id: string): Promise<NetworkPathway>;
-    reopenPathway(id: string): Promise<NetworkPathway>;
-    removePathway(id: string, confirmed?: boolean): Promise<void>;
-    saveMapDraft(draft: MapDraftSaveRequest): Promise<NetworkSnapshot>;
-  };
-
   profile: ReturnType<typeof createProfileService>;
   auth: {
     /**
@@ -818,9 +791,6 @@ export interface Services {
     savePosition(position: LocationPosition): Promise<Location>;
 
     saveIndoorPosition(position: LocationPosition & { buildingId: string }): Promise<Location>;
-
-    getPhoto(id: string, type?: BackendLocationType): Promise<Blob>;
-
     remove(id: string, type?: BackendLocationType): Promise<void>;
   };
 
@@ -936,9 +906,6 @@ export interface Services {
     updatePathway(pathway: Pathway): Promise<Pathway>;
 
     deletePathway(id: string): Promise<void>;
-
-    replacePathPoints(pathwayId: string, points: [number, number][]): Promise<void>;
-
     save(
       edit?: MapSavePayload
     ): Promise<void>;
@@ -1099,78 +1066,6 @@ const photoGalleryKey = (id: string, type: BackendLocationType | undefined) => `
 const typeQuery = (type: BackendLocationType | undefined) => type ? `?type=${encodeURIComponent(type)}` : "";
 
 export const services: Services = {
-
-  // ========================================
-  // CANONICAL WALKING NETWORK
-  // ========================================
-
-  network: {
-    snapshot: async () => USE_HTTP_API
-      ? apiJson<NetworkSnapshot>("/api/network")
-      : wait(canonicalNetwork.snapshot()),
-    buildings: async () => USE_HTTP_API
-      ? apiJson<NetworkBuilding[]>("/api/network/buildings")
-      : wait(canonicalNetwork.buildings()),
-    routeNodes: async () => USE_HTTP_API
-      ? apiJson<NetworkRouteNode[]>("/api/network/route-nodes")
-      : wait(canonicalNetwork.routeNodes()),
-    pathways: async () => USE_HTTP_API
-      ? apiJson<NetworkPathway[]>("/api/network/pathways")
-      : wait(canonicalNetwork.pathways()),
-    saveBuilding: async (building) => {
-      const next = { ...building, id: building.id ?? `building-${Date.now()}` };
-      if (USE_HTTP_API) return apiJson<NetworkBuilding>(`/api/network/buildings${building.id ? `/${encodeURIComponent(building.id)}` : ""}`, { method: building.id ? "PUT" : "POST", body: JSON.stringify(next) });
-      const current = canonicalNetwork.snapshot();
-      const index = current.buildings.findIndex((item) => item.id === next.id);
-      if (index >= 0) current.buildings[index] = next;
-      else current.buildings.push(next);
-      return wait(canonicalNetwork.save(current).buildings.find((item) => item.id === next.id)!);
-    },
-    saveRouteNode: async (node) => {
-      const next = { ...node, id: node.id ?? `node-${Date.now()}` } as NetworkRouteNode;
-      if (USE_HTTP_API) return apiJson<NetworkRouteNode>(`/api/network/route-nodes${node.id ? `/${encodeURIComponent(node.id)}` : ""}`, { method: node.id ? "PUT" : "POST", body: JSON.stringify(next) });
-      const current = canonicalNetwork.snapshot();
-      const index = current.routeNodes.findIndex((item) => item.id === next.id);
-      if (index >= 0) current.routeNodes[index] = next;
-      else current.routeNodes.push(next);
-      return wait(canonicalNetwork.save(current).routeNodes.find((item) => item.id === next.id)!);
-    },
-    associateEntrance: async (nodeId, buildingId) => {
-      if (USE_HTTP_API) return apiJson<NetworkRouteNode>(`/api/network/route-nodes/${encodeURIComponent(nodeId)}/entrance`, { method: "POST", body: JSON.stringify({ buildingId }) });
-      return wait(canonicalNetwork.associateEntrance(nodeId, buildingId));
-    },
-    clearEntranceAssociation: async (nodeId) => {
-      if (USE_HTTP_API) return apiJson<NetworkRouteNode>(`/api/network/route-nodes/${encodeURIComponent(nodeId)}/entrance`, { method: "DELETE" });
-      return wait(canonicalNetwork.clearEntranceAssociation(nodeId));
-    },
-    savePathway: async (pathway) => {
-      const next = { ...pathway, id: pathway.id ?? `pathway-${Date.now()}` } as NetworkPathway;
-      if (USE_HTTP_API) return apiJson<NetworkPathway>(`/api/network/pathways${pathway.id ? `/${encodeURIComponent(pathway.id)}` : ""}`, { method: pathway.id ? "PUT" : "POST", body: JSON.stringify(next) });
-      return wait(canonicalNetwork.savePathway(next));
-    },
-    closePathway: async (id) => {
-      if (USE_HTTP_API) return apiJson<NetworkPathway>(`/api/network/pathways/${encodeURIComponent(id)}/close`, { method: "POST" });
-      return wait(canonicalNetwork.closePathway(id));
-    },
-    reopenPathway: async (id) => {
-      if (USE_HTTP_API) return apiJson<NetworkPathway>(`/api/network/pathways/${encodeURIComponent(id)}/reopen`, { method: "POST" });
-      return wait(canonicalNetwork.reopenPathway(id));
-    },
-    removePathway: async (id, confirmed = false) => {
-      if (USE_HTTP_API) {
-        await apiJson<unknown>(`/api/network/pathways/${encodeURIComponent(id)}`, { method: "DELETE", body: JSON.stringify({ confirmed }) });
-        return;
-      }
-      canonicalNetwork.removePathway(id, confirmed);
-      await wait(undefined);
-    },
-    saveMapDraft: async (draft) => {
-      if (USE_HTTP_API) return apiJson<NetworkSnapshot>("/api/network/map-draft", { method: "POST", body: JSON.stringify(draft) });
-      const current = canonicalNetwork.snapshot();
-      const next = { ...current, ...draft };
-      return wait(canonicalNetwork.save(next));
-    },
-  },
 
   // ========================================
   // AUTHENTICATION
@@ -1632,16 +1527,6 @@ export const services: Services = {
       return wait(location);
     },
 
-    getPhoto: async (id, type) => {
-      if (USE_HTTP_API) {
-        const typeQuery = type ? `?type=${encodeURIComponent(type)}` : "";
-        return apiBlob(`/api/actions/locations/${encodeURIComponent(id)}/photo${typeQuery}`);
-      }
-      const location = locations.find((item) => item.id === id);
-      if (!location?.photo?.dataUrl) throw new Error("This location has no photo to show.");
-      return fetch(location.photo.dataUrl).then((response) => response.blob());
-    },
-
 
     remove: async (id, type) => {
 
@@ -2065,21 +1950,6 @@ export const services: Services = {
     // or delete could only drag a shape that kept its vertex count, and a
     // refusal partway through left the Pathway stored with half of its new
     // shape. The server replaces the whole sequence in one transaction.
-    replacePathPoints: async (pathwayId, points) => {
-      if (!USE_HTTP_API) return;
-      const numericPathwayId = Number(pathwayId);
-      if (!Number.isInteger(numericPathwayId)) throw unsavedRecordError("pathway", pathwayId);
-      try {
-        await apiJson<unknown>(`/api/pathways/${numericPathwayId}/points`, {
-          method: "PUT",
-          body: JSON.stringify({
-            path_points: points.map((point, index) => pathPointWritePayload(numericPathwayId, index + 1, point)),
-          }),
-        });
-      } catch (cause) {
-        throw actionablePathPointError(pathwayId, cause);
-      }
-    },
 
 
     save: async (edit) => {

@@ -5,7 +5,6 @@ import {
   buildBuildingFootprintOperation,
   buildCreateBuildingOperation,
   detectBuildingFootprintOverlap,
-  findBuildingFootprintOverlaps,
   findFirstOverlappingBuilding,
   validateBuildingFootprintGeometry,
   validateBuildingIdentityDetails,
@@ -159,7 +158,7 @@ describe("detectBuildingFootprintOverlap", () => {
     expect(detectBuildingFootprintOverlap(sameShape, existingBuildings, "bld-eng")).toBeNull();
   });
 
-  it("finds first overlapping building and detects all overlaps via shared helpers", () => {
+  it("finds first overlapping building", () => {
     const overlapping: MapPoint[] = [
       [16.721, 121.690],
       [16.721, 121.692],
@@ -168,14 +167,6 @@ describe("detectBuildingFootprintOverlap", () => {
     ];
     const first = findFirstOverlappingBuilding(overlapping, existingBuildings);
     expect(first?.id).toBe("bld-eng");
-
-    const overlaps = findBuildingFootprintOverlaps([
-      existingBuildings[0],
-      { id: "bld-overlap", name: "Overlap Hall", code: "OVL", points: overlapping, status: "Active" },
-    ]);
-    expect(overlaps).toHaveLength(1);
-    expect(overlaps[0].bldA.id).toBe("bld-eng");
-    expect(overlaps[0].bldB.id).toBe("bld-overlap");
   });
 });
 

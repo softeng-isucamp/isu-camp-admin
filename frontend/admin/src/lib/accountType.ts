@@ -8,10 +8,6 @@ export const accountTypes: { key: UserAccountType; label: string; color: string 
 
 export const accountTypeLabel = (type: UserAccountType) =>
   accountTypes.find((entry) => entry.key === type)!.label;
-
-export const accountTypeColor = (type: UserAccountType) =>
-  accountTypes.find((entry) => entry.key === type)!.color;
-
 /** Case-insensitive parse of a backend/URL value; anything unrecognized is null. */
 export const parseAccountType = (value: unknown): UserAccountType | null => {
   if (typeof value !== "string") return null;

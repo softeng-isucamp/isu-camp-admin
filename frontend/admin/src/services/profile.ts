@@ -53,7 +53,6 @@ const automaticRunSchema = z.object({
 export type AutomaticRun = z.infer<typeof automaticRunSchema>;
 // `nextRunAt` is absent when no run is due, which is how an off schedule says so.
 const automaticSchema = z.object({ runs: z.array(automaticRunSchema), nextRunAt: z.string().datetime().optional() });
-export type AutomaticHistory = z.infer<typeof automaticSchema>;
 // A schedule the frontend cannot read (or in another time zone) hides the schedule control rather than the whole list; a history it cannot read hides only the history.
 const historySchema = z.object({
   items: z.array(backupSchema), activeJob: jobSchema.nullish(),

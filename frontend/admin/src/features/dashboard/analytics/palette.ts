@@ -20,4 +20,3 @@ export const TOOLTIP_STYLE = {
 /** Decision charts: red marks "act on this", muted marks context; blue is the neutral data colour. */
 export const ALERT = "#d64545";
 export const MUTED_MARK = "#8a948f";
-export const TRACK = "#eef2f0";

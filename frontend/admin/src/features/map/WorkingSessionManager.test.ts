@@ -17,14 +17,13 @@ describe("WorkingSessionManager", () => {
   });
 
   it("exports and hydrates recoverable Working Session state", () => {
-    manager.executeOperation({
+    manager = new WorkingSessionManager([new WorkingSessionManager().executeOperation({
       type: "update_properties",
       domain: "Walking Network",
       entityId: "node-1",
       before: { name: "North Entrance" },
       after: { name: "Library Entrance" },
-    });
-    manager.markSaved();
+    })]);
     manager.startDraft({
       toolType: "point",
       label: "Route Node draft",
@@ -44,7 +43,7 @@ describe("WorkingSessionManager", () => {
   describe("Operation Log", () => {
     it("initializes with an empty operation log", () => {
       expect(manager.getPastOperations()).toHaveLength(0);
-      expect(manager.isDirty).toBe(false);
+      expect(manager.getIsDirty()).toBe(false);
       expect(manager.getUncommittedCount()).toBe(0);
     });
 
@@ -60,7 +59,7 @@ describe("WorkingSessionManager", () => {
       expect(op.id).toBeDefined();
       expect(manager.getPastOperations()).toHaveLength(1);
       expect(manager.getPastOperations()[0].entityId).toBe("loc-1");
-      expect(manager.isDirty).toBe(true);
+      expect(manager.getIsDirty()).toBe(true);
       expect(manager.getUncommittedCount()).toBe(1);
     });
 
@@ -265,39 +264,7 @@ describe("WorkingSessionManager", () => {
       expect(manager.getSuspendedDrafts()).toHaveLength(1);
       expect(manager.getSuspendedDrafts()[0].id).toBe("shelf-b");
 
-      // Remove draft B
-      const removed = manager.removeSuspendedDraft("shelf-b");
-      expect(removed).toBe(true);
-      expect(manager.getSuspendedDrafts()).toHaveLength(0);
-
-      // Attempting to remove non-existent returns false
-      expect(manager.removeSuspendedDraft("non-existent")).toBe(false);
       expect(manager.resumeSuspendedDraft("non-existent")).toBeNull();
-    });
-
-    it("clears all suspended drafts", () => {
-      manager.addSuspendedDraft({
-        id: "d1",
-        toolType: "polygon",
-        isSuspended: true,
-        provisionalGeometry: {},
-      });
-      manager.clearSuspendedDrafts();
-      expect(manager.getSuspendedDrafts()).toHaveLength(0);
-    });
-  });
-
-  describe("Dirtiness Tracking & Checkpoints", () => {
-    it("resets all state cleanly", () => {
-      manager.executeOperation(createEntityOperation("Locations", "l1", { name: "L1" }));
-      manager.startDraft({ toolType: "point", provisionalGeometry: {} });
-      manager.addSuspendedDraft({ id: "s1", toolType: "polygon", isSuspended: true, provisionalGeometry: {} });
-
-      manager.reset();
-      expect(manager.getPastOperations()).toHaveLength(0);
-      expect(manager.getActiveDraft()).toBeNull();
-      expect(manager.getSuspendedDrafts()).toHaveLength(0);
-      expect(manager.isDirty).toBe(false);
     });
   });
 
@@ -310,12 +277,9 @@ describe("WorkingSessionManager", () => {
       expect(listener).toHaveBeenCalledTimes(1);
       expect(listener.mock.calls[0][0].pastOperations).toHaveLength(1);
 
-      manager.markSaved();
-      expect(listener).toHaveBeenCalledTimes(2);
-
       unsubscribe();
       manager.executeOperation(createEntityOperation("Locations", "l2", { name: "L2" }));
-      expect(listener).toHaveBeenCalledTimes(2);
+      expect(listener).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -10,12 +10,6 @@ export type Coordinate = { latitude: number; longitude: number };
 export type PathPoint = Coordinate;
 export type PathSequence = { points: PathPoint[] };
 
-/** A calculated journey; Routes are intentionally not persisted by this admin seam. */
-export interface Route {
-  id: string;
-  pathwayIds: string[];
-}
-
 export interface Building {
   id: string;
   name: string;
@@ -69,29 +63,6 @@ export interface NetworkSnapshot {
   pathways: Pathway[];
 }
 
-export type BuildingRoutabilityReason = "inactive_building" | "unpositioned_building" | "no_active_entrance";
-export interface BuildingRoutability {
-  routable: boolean;
-  reason: BuildingRoutabilityReason | null;
-  entranceIds: string[];
-}
-
-/** The single definition used by network consumers when deciding whether a Building is reachable. */
-export const evaluateBuildingRoutability = (
-  building: Building,
-  routeNodes: readonly RouteNode[],
-): BuildingRoutability => {
-  const entranceIds = routeNodes
-    .filter((node): node is EntranceRouteNode => node.type === "entrance" && node.buildingId === building.id && node.status === "active")
-    .map((node) => node.id);
-  if (building.status !== "active") return { routable: false, reason: "inactive_building", entranceIds };
-  if (!building.geometry || building.geometry.length < 3 || building.geometry.some((point) => !coordinate(point))) {
-    return { routable: false, reason: "unpositioned_building", entranceIds };
-  }
-  if (!entranceIds.length) return { routable: false, reason: "no_active_entrance", entranceIds };
-  return { routable: true, reason: null, entranceIds };
-};
-
 export interface MapDraftSaveRequest {
   buildings?: Building[];
   routeNodes?: RouteNode[];
@@ -108,13 +79,6 @@ export interface PathwayValidationOptions {
   /** The pathway being replaced is ignored when checking duplicate connections. */
   existingPathwayId?: string;
 }
-
-/** A shared graph edge may be used by one or both supported travel modes. */
-export const pathwayAllowsMode = (pathway: Pick<Pathway, "status" | "allowedModes">, mode: TravelMode): boolean =>
-  pathway.status === "active" && (pathway.allowedModes ?? ["walking"]).includes(mode);
-
-export const filterPathwaysByMode = (pathways: readonly Pathway[], mode: TravelMode): Pathway[] =>
-  pathways.filter((pathway) => pathwayAllowsMode(pathway, mode));
 
 const pathwayKey = (sourceNodeId: string, destinationNodeId: string) =>
   [sourceNodeId, destinationNodeId].sort().join("::");

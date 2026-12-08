@@ -6,21 +6,9 @@ import {
   validatePathway,
   normalizePathway,
   normalizeRouteNode,
-  evaluateBuildingRoutability,
-  filterPathwaysByMode,
-  pathwayAllowsMode,
 } from "./network";
 
 describe("canonical walking-network contract", () => {
-  it("defines routability from Building state and active entrance associations", () => {
-    const building = { id: "b", name: "Building", code: "B", geometry: [{ latitude: 1, longitude: 1 }, { latitude: 1, longitude: 2 }, { latitude: 2, longitude: 2 }], status: "active" as const };
-    const entrance = { id: "entrance", name: "Main", type: "entrance" as const, buildingId: "b", status: "active" as const, latitude: 1, longitude: 1 };
-    expect(evaluateBuildingRoutability(building, [entrance])).toEqual({ routable: true, reason: null, entranceIds: ["entrance"] });
-    expect(evaluateBuildingRoutability({ ...building, status: "inactive" }, [entrance])).toMatchObject({ routable: false, reason: "inactive_building" });
-    expect(evaluateBuildingRoutability(building, [{ ...entrance, status: "inactive" }])).toMatchObject({ routable: false, reason: "no_active_entrance" });
-    expect(evaluateBuildingRoutability({ ...building, geometry: null }, [entrance])).toMatchObject({ routable: false, reason: "unpositioned_building" });
-  });
-
   it("associates and clears an Entrance Route Node without replacing it", () => {
     const store = createCanonicalNetworkStore({
       buildings: [{ id: "b", name: "Building", code: "B", points: [[1, 1], [1, 2], [2, 2]], status: "Active" }],
@@ -49,23 +37,6 @@ describe("canonical walking-network contract", () => {
       pathPoints: [], shade: "Unknown", type: "Campus walkway", direction: "Two-way", status: "Open",
     })).toMatchObject({ type: "Walkway", status: "active", allowedModes: ["walking"] });
   });
-
-  it("filters the shared graph independently for walking and vehicle travel", () => {
-    const pathway = (id: string, status: "active" | "closed", allowedModes: ("walking" | "vehicle")[]) => ({
-      id, name: id, sourceNodeId: "a", destinationNodeId: "b", pathSequence: { points: [] },
-      type: "Walkway", shade: null,
-      direction: "two_way" as const, status, allowedModes,
-    });
-    const pathways = [
-      pathway("walk", "active", ["walking"]),
-      pathway("road", "active", ["vehicle"]),
-      pathway("shared", "active", ["walking", "vehicle"]),
-    ];
-    expect(filterPathwaysByMode(pathways, "walking").map((pathway) => pathway.id)).toEqual(["walk", "shared"]);
-    expect(filterPathwaysByMode(pathways, "vehicle").map((pathway) => pathway.id)).toEqual(["road", "shared"]);
-    expect(pathwayAllowsMode({ status: "closed", allowedModes: ["walking"] }, "walking")).toBe(false);
-  });
-
   it("persists canonical writes and keeps ordered empty sequences", () => {
     const store = createCanonicalNetworkStore({
       buildings: [{ id: "b", name: "Building", code: "B", points: [[1, 1]], status: "Active" }],
