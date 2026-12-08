@@ -1,7 +1,7 @@
 import type { AccountStatus, AdminAccount, AdminAccountDraft, AdminPermissions, AdminRole } from "../types";
 import { PasswordConfirmationRequiredError, SuperadminRequiredError, fieldError } from "./errors";
 import type { FixtureAccount, createLocalAdapter } from "./localAdapter";
-import { EMAIL_IN_USE_MESSAGE, emailInUse, normalizeEmail } from "./fixtureEmails";
+import { EMAIL_IN_USE_MESSAGE, emailInUse } from "./fixtureEmails";
 import { firstPasswordIssue } from "./passwordRules";
 import { viewOnlyPermissions } from "../lib/permissions";
 import { USERNAME_MAX_LENGTH } from "../lib/username";
@@ -82,7 +82,7 @@ export const createLocalAdmins = ({ accounts, viewer, caller: activeCaller, rece
   };
 
   /** The server's identity checks, in its order; the password is only checked when given or required. */
-  const readIdentity = (draft: AdminAccountDraft, requirePassword: boolean) => {
+  const readIdentity = (draft: AdminAccountDraft) => {
     const username = draft.username.trim();
     const email = draft.email.trim();
     const password = draft.password ?? "";
@@ -90,7 +90,7 @@ export const createLocalAdmins = ({ accounts, viewer, caller: activeCaller, rece
     if ([...username].length > USERNAME_MAX_LENGTH) throw fieldError("username", `Username must be ${USERNAME_MAX_LENGTH} characters or fewer`);
     if (!email) throw fieldError("email", "Email is required");
     if (!EMAIL_PATTERN.test(email)) throw fieldError("email", "Enter a valid email address");
-    const weakness = requirePassword || password ? firstPasswordIssue(password) : undefined;
+    const weakness = firstPasswordIssue(password);
     if (weakness) throw fieldError("password", weakness);
     return { username, email, password };
   };
@@ -124,42 +124,25 @@ export const createLocalAdmins = ({ accounts, viewer, caller: activeCaller, rece
     },
 
     save: async (draft: AdminAccountDraft): Promise<AdminAccount> => {
-      // Adding is superadmin-only; editing is only ever of one's own account.
-      if (!draft.id) {
-        requireSuperadmin();
-        const { username, email, password } = readIdentity(draft, true);
-        // A role is only chosen when adding; the server accepts nothing but the two.
-        const role = draft.role ?? "admin";
-        if (role !== "admin" && role !== "superadmin") throw fieldError("role", ROLE_MESSAGE);
-        ensureUsernameFree(username);
-        ensureEmailFree(email);
-        // A new administrator is view only unless the caller turned something on; a superadmin has no switches.
-        const permissions = role === "admin" ? (draft.permissions ? readPermissions(draft.permissions) : viewOnlyPermissions()) : undefined;
-        // Reported after the field errors above, as the server does, so the form can show them before asking for a password.
-        requireConfirmation(role === "superadmin" ? "Confirm your password to create a superadmin." : "Confirm your password to add an administrator.");
-        const created: FixtureAccount = {
-          id: `admin-${Date.now()}`, username, email, role, status: "Active", password, alternativeEmail: null,
-          ...(permissions ? { permissions } : {}),
-        };
-        accounts.push(created);
-        audit("Created Administrator", username, created.id);
-        return asAccount(created);
-      }
-
-      const caller = activeCaller();
-      const existing = find(draft.id);
-      // Sign-in details belong to their holder, as the backend enforces.
-      if (existing.id !== caller.id) throw new Error("You can only edit your own administrator account.");
-      const { username, email, password } = readIdentity(draft, false);
-      ensureUsernameFree(username, existing.id);
-      // Only a changed address is checked, so one an existing account already shares does not block other edits.
-      if (normalizeEmail(email) !== normalizeEmail(existing.email)) ensureEmailFree(email, existing.id);
-      existing.username = username;
-      existing.email = email;
-      // A blank password leaves the existing one alone, as on the server.
-      if (password) existing.password = password;
-      audit("Updated Administrator", username, existing.id);
-      return asAccount(existing);
+      // Adding is superadmin-only.
+      requireSuperadmin();
+      const { username, email, password } = readIdentity(draft);
+      // A role is only chosen when adding; the server accepts nothing but the two.
+      const role = draft.role ?? "admin";
+      if (role !== "admin" && role !== "superadmin") throw fieldError("role", ROLE_MESSAGE);
+      ensureUsernameFree(username);
+      ensureEmailFree(email);
+      // A new administrator is view only unless the caller turned something on; a superadmin has no switches.
+      const permissions = role === "admin" ? (draft.permissions ? readPermissions(draft.permissions) : viewOnlyPermissions()) : undefined;
+      // Reported after the field errors above, as the server does, so the form can show them before asking for a password.
+      requireConfirmation(role === "superadmin" ? "Confirm your password to create a superadmin." : "Confirm your password to add an administrator.");
+      const created: FixtureAccount = {
+        id: `admin-${Date.now()}`, username, email, role, status: "Active", password, alternativeEmail: null,
+        ...(permissions ? { permissions } : {}),
+      };
+      accounts.push(created);
+      audit("Created Administrator", username, created.id);
+      return asAccount(created);
     },
 
     setStatus: async (id: string, status: AccountStatus): Promise<AdminAccount> => {

@@ -212,15 +212,6 @@ def _replace_points(pathway, points):
         db.session.add(point)
 
 
-def _sequence_conflict(pathway_id, sequence_no, current=None):
-    """Keep standalone path-point edits from duplicating a pathway position."""
-    query = getattr(PathPoint, "query", None)
-    if query is None or not hasattr(query, "filter_by"):
-        return False
-    match = query.filter_by(pathway_id=pathway_id, sequence_no=sequence_no).first()
-    return bool(match and match is not current)
-
-
 @route_node_bp.route("/route-nodes", methods=["GET"])
 def get_route_nodes():
     if error := _guard():
@@ -234,19 +225,6 @@ def get_route_nodes():
         )
     except Exception:
         return _failed("Could not retrieve route nodes")
-
-
-@route_node_bp.route("/route-nodes/<int:node_id>", methods=["GET"])
-def get_route_node(node_id):
-    if error := _guard():
-        return error
-    try:
-        record = RouteNode.query.get(node_id)
-        if not record:
-            return _error("Route node not found", 404)
-        return jsonify(success=True, route_node=record.to_dict()), 200
-    except Exception:
-        return _failed("Could not retrieve route node")
 
 
 def _node_values(data, current=None):
@@ -384,19 +362,6 @@ def get_pathways():
         )
     except Exception:
         return _failed("Could not retrieve pathways")
-
-
-@route_node_bp.route("/pathways/<int:pathway_id>", methods=["GET"])
-def get_pathway(pathway_id):
-    if error := _guard():
-        return error
-    try:
-        record = Pathway.query.get(pathway_id)
-        if not record:
-            return _error("Pathway not found", 404)
-        return jsonify(success=True, pathway=record.to_dict()), 200
-    except Exception:
-        return _failed("Could not retrieve pathway")
 
 
 def _pathway_values(data, current=None):
@@ -624,59 +589,6 @@ def update_pathway(pathway_id):
         return _failed("Could not update pathway")
 
 
-@route_node_bp.route("/pathways/<int:pathway_id>/points", methods=["PUT"])
-def replace_pathway_points(pathway_id):
-    """Replace a Pathway's whole point sequence as one Edit Pathway operation.
-
-    Reshaping a pathway means its vertices move, and usually that there are
-    more or fewer of them than before. Reconciled one vertex at a time - a PUT
-    per surviving point, a POST per new one, a DELETE per dropped one - the
-    same reshape reads as three different operations, so an administrator who
-    may edit the network could only drag a shape that happened to keep its
-    vertex count, and a refusal halfway through would leave the pathway stored
-    with half of its new shape.
-
-    So the whole sequence arrives here instead: authorized once as an edit,
-    applied in one transaction, and either entirely stored or entirely not.
-    Which records the operation may touch is decided here, from the pathway in
-    the URL - the vertices of that pathway and nothing else - rather than taken
-    from a label in the body.
-
-    Creating a pathway with its vertices is the same shape of thing one step
-    earlier, and POST /api/pathways already accepts ``path_points`` for it, so
-    that stays a single "add".
-    """
-    if error := _guard("edit"):
-        return error
-    try:
-        record = db.session.get(Pathway, pathway_id, with_for_update=True)
-        if record is None:
-            return _error("Pathway not found", 404)
-        data = _body()
-        if "path_points" not in data:
-            raise ValidationError("path_points is required")
-        points = _points(data["path_points"])
-        if isinstance(points, tuple):
-            return _error(*points)
-        _replace_points(record, points)
-        log_audit(
-            "Admin", None, "update shape", "Pathway", pathway_id,
-            f"{record.name}; {len(points)} path point(s)",
-        )
-        db.session.commit()
-        return jsonify(
-            success=True,
-            message="Pathway points replaced successfully",
-            pathway=record.to_dict(),
-        )
-    except ValidationError as error:
-        db.session.rollback()
-        return _error(str(error))
-    except Exception:
-        db.session.rollback()
-        return _failed("Could not replace pathway points")
-
-
 @route_node_bp.route("/pathways/<int:pathway_id>", methods=["DELETE"])
 def delete_pathway(pathway_id):
     if error := _delete_guard():
@@ -715,131 +627,3 @@ def get_path_points():
     except Exception:
         return _failed("Could not retrieve path points")
 
-
-@route_node_bp.route("/path-points/<int:point_id>", methods=["GET"])
-def get_path_point(point_id):
-    if error := _guard():
-        return error
-    try:
-        record = PathPoint.query.get(point_id)
-        if not record:
-            return _error("Path point not found", 404)
-        return jsonify(success=True, path_point=record.to_dict()), 200
-    except Exception:
-        return _failed("Could not retrieve path point")
-
-
-def _point_values(data, current=None):
-    for key in ("pathway_id", "sequence_no", "latitude", "longitude", "node_type"):
-        if current is None and key not in data:
-            if key in {"latitude", "longitude"}:
-                raise ValidationError("latitude and longitude are required")
-            raise ValidationError(f"{key} is required")
-    values = {
-        "pathway_id": _int(
-            data.get("pathway_id", getattr(current, "pathway_id", None)),
-            "pathway_id",
-        ),
-        "sequence_no": _int(
-            data.get("sequence_no", getattr(current, "sequence_no", None)),
-            "sequence_no",
-        ),
-    }
-    if not Pathway.query.get(values["pathway_id"]):
-        return "Pathway not found", 404
-    if _sequence_conflict(values["pathway_id"], values["sequence_no"], current):
-        raise ValidationError("sequence_no is already used by another path point in this pathway")
-    values.update({
-        "latitude": _number(
-            data.get("latitude", getattr(current, "latitude", None)),
-            "latitude",
-            -90,
-            90,
-        ),
-        "longitude": _number(
-            data.get("longitude", getattr(current, "longitude", None)),
-            "longitude",
-            -180,
-            180,
-        ),
-        "node_type": _enum(
-            data.get("node_type", getattr(current, "node_type", None)),
-            "node_type",
-            PATH_POINT_TYPES,
-        ),
-        "status": _status(
-            data.get("status", getattr(current, "status", "active"))
-        ),
-    })
-    values["building_id"] = _int(
-        data.get("building_id", getattr(current, "building_id", None)),
-        "building_id",
-        True,
-    )
-    if error := _building(values["building_id"]):
-        return error
-    return values
-
-
-def _point_write(point_id=None):
-    # A standalone point write is judged on its own: creating a vertex is an
-    # add, moving one is an edit. Reshaping a whole pathway is neither - it is
-    # one Edit Pathway operation, and it goes through replace_pathway_points
-    # below rather than through a sequence of these.
-    if error := _guard("edit" if point_id is not None else "add"):
-        return error
-    try:
-        record = PathPoint.query.get(point_id) if point_id is not None else None
-        if point_id is not None and not record:
-            return _error("Path point not found", 404)
-        values = _point_values(_body(), record)
-        if isinstance(values, tuple):
-            return _error(*values)
-        if record is None:
-            record = PathPoint(**values)
-            db.session.add(record)
-            db.session.flush()
-            action, code = "create", 201
-        else:
-            for key, value in values.items():
-                setattr(record, key, value)
-            action, code = "update", 200
-        log_audit("Admin", None, action, "Path Point", record.point_id, record.node_type)
-        db.session.commit()
-        return jsonify(
-            success=True,
-            message=f"Path point {action}d successfully",
-            path_point=record.to_dict(),
-        ), code
-    except ValidationError as error:
-        return _error(str(error))
-    except Exception:
-        db.session.rollback()
-        return _failed(f"Could not {'update' if point_id else 'create'} path point")
-
-
-@route_node_bp.route("/path-points", methods=["POST"])
-def create_path_point():
-    return _point_write()
-
-
-@route_node_bp.route("/path-points/<int:point_id>", methods=["PUT"])
-def update_path_point(point_id):
-    return _point_write(point_id)
-
-
-@route_node_bp.route("/path-points/<int:point_id>", methods=["DELETE"])
-def delete_path_point(point_id):
-    if error := _guard("delete"):
-        return error
-    try:
-        record = PathPoint.query.get(point_id)
-        if not record:
-            return _error("Path point not found", 404)
-        db.session.delete(record)
-        log_audit("Admin", None, "delete", "Path Point", point_id, record.node_type)
-        db.session.commit()
-        return jsonify(success=True, message="Path point deleted successfully")
-    except Exception:
-        db.session.rollback()
-        return _failed("Could not delete path point")

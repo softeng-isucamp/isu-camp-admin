@@ -629,23 +629,6 @@ describe("fixture validation of a new or edited account", () => {
 
     expect(await failure(fixture.admins.save({ username: "", email: "", password: "" }))).toBeInstanceOf(SuperadminRequiredError);
   });
-
-  it("validates an edit of one's own account, where the password may stay blank", async () => {
-    await expect(fixture.admins.save({ id: "1", username: "admin_justine", email: "j@isu.edu.ph" }))
-      .resolves.toMatchObject({ email: "j@isu.edu.ph" });
-    expect(await failure(fixture.admins.save({ id: "1", username: "admin_justine", email: "j@isu.edu.ph", password: "short" })))
-      .toMatchObject({ fieldErrors: { password: "Password must be at least 8 characters." } });
-    expect(await failure(fixture.admins.save({ id: "1", username: "admin_justine", email: "j@isu.edu.ph", password: "nouppercase1!" })))
-      .toMatchObject({ fieldErrors: { password: "Password must include an uppercase letter." } });
-    expect(await failure(fixture.admins.save({ id: "1", username: "", email: "j@isu.edu.ph" })))
-      .toMatchObject({ fieldErrors: { username: "Username is required" } });
-  });
-
-  it("reports an unknown account and someone else's account before looking at the details", async () => {
-    expect(await failure(fixture.admins.save({ id: "missing", username: "", email: "" }))).toMatchObject({ message: "That administrator no longer exists. Reload the page." });
-    expect(await failure(fixture.admins.save({ id: "2", username: "", email: "" })))
-      .toMatchObject({ message: "You can only edit your own administrator account." });
-  });
 });
 
 describe("fixture administrator permissions", () => {
@@ -769,34 +752,6 @@ describe("fixture session restore", () => {
 });
 
 describe("fixture edits of one's own account", () => {
-  it("applies a new password supplied with the edit, as the server does", async () => {
-    const { adapter, admins } = setup();
-    await adapter.auth.login("admin_justine", PASSWORD);
-
-    await admins.save({ id: "1", username: "admin_justine", email: "admin@isu.edu.ph", password: "NewPassword456!" });
-    await adapter.auth.logout();
-
-    await expect(adapter.auth.login("admin_justine", "NewPassword456!")).resolves.toMatchObject({ id: "1" });
-  });
-
-  it("stops the old password from working once it is replaced", async () => {
-    const { adapter, admins } = setup();
-    await adapter.auth.login("admin_justine", PASSWORD);
-    await admins.save({ id: "1", username: "admin_justine", email: "admin@isu.edu.ph", password: "NewPassword456!" });
-    await adapter.auth.logout();
-
-    expect(await failure(adapter.auth.login("admin_justine", PASSWORD))).toMatchObject({ kind: "invalid_credentials" });
-  });
-
-  it("leaves the password alone when none is supplied", async () => {
-    const { adapter, admins } = setup();
-    await adapter.auth.login("admin_justine", PASSWORD);
-
-    await admins.save({ id: "1", username: "admin_justine", email: "j@isu.edu.ph" });
-    await adapter.auth.logout();
-
-    await expect(adapter.auth.login("admin_justine", PASSWORD)).resolves.toMatchObject({ id: "1" });
-  });
 });
 
 describe("fixture profile update", () => {

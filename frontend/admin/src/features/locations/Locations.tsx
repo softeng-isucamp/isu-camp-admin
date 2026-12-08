@@ -622,7 +622,6 @@ export function Locations() {
     return result;
   }, [items, hierarchyItems, hierarchyFilterKeys, matchingKeys, allLocations, viewMode, toggledNodes, expandByDefault, type, status, query]);
 
-  const hierarchyRows = hierarchyFamilies.flat();
   const hierarchyTotal = hierarchyFamilies.length;
   const hierarchyDisplayCount = hierarchyItems.filter((item) => item.type !== "Floor").length;
   const hierarchyPageCount = Math.max(1, Math.ceil(hierarchyTotal / pageSize));

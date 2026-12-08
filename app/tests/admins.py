@@ -92,7 +92,6 @@ class FakeAdmin:
     is_active = auth_module.Admin.is_active
     is_superadmin = auth_module.Admin.is_superadmin
     permissions_dto = auth_module.Admin.permissions_dto
-    may = auth_module.Admin.may
 
     def __init__(self, username=None, password=None, gmail=None, id=None, status="active",
                  role="admin", alternative_email=None, permissions=None):
@@ -553,72 +552,6 @@ def test_creating_rejects_a_duplicate_username():
     assert "username" in response.json["fields"]
 
 
-def test_updating_renames_without_touching_the_password():
-    client = signed_in(admins_app(), admin_id=2)
-
-    response = client.put("/api/admins/2", json={"username": "renamed", "email": "renamed@example.com"})
-
-    assert response.status_code == 200
-    record = next(item for item in FakeAdmin.store if item.id == 2)
-    assert (record.username, record.gmail) == ("renamed", "renamed@example.com")
-    assert record.password == "password456"
-
-
-def test_updating_sets_a_supplied_password():
-    client = signed_in(admins_app(), admin_id=2)
-
-    response = client.put("/api/admins/2", json={
-        "username": "admin02", "email": "admin02@example.com", "password": "Replacement1!",
-    })
-
-    assert response.status_code == 200
-    stored = next(item for item in FakeAdmin.store if item.id == 2).password
-    # Hashed on the way in, so the column never receives the raw password.
-    assert stored != "Replacement1!"
-    assert verify_password(stored, "Replacement1!")[0]
-
-
-@pytest.mark.parametrize("password", ["replacement", "Replacement1", "replacement1!", "Rep1!"])
-def test_updating_enforces_the_shared_password_rules_on_a_supplied_password(password):
-    client = signed_in(admins_app(), admin_id=2)
-
-    response = client.put("/api/admins/2", json={
-        "username": "admin02", "email": "admin02@example.com", "password": password,
-    })
-
-    assert response.status_code == 400
-    assert list(response.json["fields"]) == ["password"]
-    assert response.json["message"].startswith("Password must ")
-    assert next(item for item in FakeAdmin.store if item.id == 2).password == "password456"
-
-
-def test_updating_a_missing_administrator_is_not_found():
-    assert signed_in(admins_app()).put("/api/admins/99", json={
-        "username": "ghost", "email": "ghost@example.com",
-    }).status_code == 404
-
-
-def test_updating_refuses_another_administrators_details():
-    response = signed_in(admins_app(), admin_id=1).put("/api/admins/2", json={
-        "username": "hijacked", "email": "hijacked@example.com", "password": "Replacement1!",
-    })
-
-    assert response.status_code == 403
-    assert response.json["message"] == "You can only edit your own administrator account."
-    record = next(item for item in FakeAdmin.store if item.id == 2)
-    assert (record.username, record.gmail, record.password) == (
-        "admin02", "admin02@example.com", "password456",
-    )
-
-
-def test_updating_refuses_another_administrator_before_validating_the_body():
-    # A rejected edit must not leak which fields the other account would accept.
-    response = signed_in(admins_app(), admin_id=1).put("/api/admins/2", json={})
-
-    assert response.status_code == 403
-    assert "fields" not in response.json
-
-
 def test_deactivating_another_administrator_keeps_the_record(admin_directory):
     response = signed_in(admins_app(), admin_id=1).put("/api/admins/2/status", json={"status": "Inactive"})
 
@@ -817,28 +750,6 @@ def test_a_deactivated_superadmin_is_refused():
     })
 
     assert response.status_code == 401
-
-
-def test_self_edit_works_for_a_plain_administrator_and_cannot_change_the_role():
-    client = signed_in(admins_app(), admin_id=2)
-
-    response = client.put("/api/admins/2", json={
-        "username": "admin02", "email": "admin02@example.com", "role": "superadmin",
-    })
-
-    assert response.status_code == 200
-    assert response.json["admin"]["role"] == "admin"
-    assert next(item for item in FakeAdmin.store if item.id == 2).role == "admin"
-
-
-def test_a_superadmin_self_edit_keeps_the_role():
-    response = signed_in(admins_app(), admin_id=1).put("/api/admins/1", json={
-        "username": "admin01", "email": "admin01@example.com", "role": "admin",
-    })
-
-    assert response.status_code == 200
-    assert response.json["admin"]["role"] == "superadmin"
-    assert next(item for item in FakeAdmin.store if item.id == 1).role == "superadmin"
 
 
 # ==========================================
@@ -1967,34 +1878,6 @@ def test_no_response_carries_anyone_s_alternative_email():
         assert "home@example.com" not in text
 
 
-def test_self_editing_refuses_an_address_another_account_holds():
-    FakeAdmin.store[1].alternative_email = "admin02.home@example.com"
-    client = signed_in(admins_app())
-
-    response = client.put("/api/admins/1", json={
-        "username": "admin01", "email": "admin02.home@example.com",
-    })
-
-    assert response.status_code == 409
-    assert response.json["fields"] == {"email": "That email address is already in use"}
-    assert FakeAdmin.store[0].gmail == "admin01@example.com"
-
-
-def test_self_editing_keeps_an_address_that_is_already_a_duplicate():
-    """Issue #108: accounts predate the pool and share addresses today, so the
-    rule applies to the value a request changes, not to one it leaves alone."""
-
-    FakeAdmin.store[1].gmail = "admin01@example.com"
-    client = signed_in(admins_app())
-
-    response = client.put("/api/admins/1", json={
-        "username": "admin_renamed", "email": "admin01@example.com",
-    })
-
-    assert response.status_code == 200
-    assert FakeAdmin.store[0].username == "admin_renamed"
-
-
 def test_two_accounts_cannot_claim_one_unused_email_at_the_same_time(admin_directory):
     """Both requests check the shared pool before either commits; only one may
     end up holding the address."""
@@ -2033,45 +1916,6 @@ def test_two_accounts_cannot_claim_one_unused_email_at_the_same_time(admin_direc
     holders = [record.username for record in FakeAdmin.store if record.gmail == "shared@example.com"]
     assert len(holders) == 1
     assert sorted(response.status_code for name, response in responses.items() if name != "other_thread") == [201, 409]
-
-
-def test_an_update_made_from_a_stale_account_is_refused(admin_directory):
-    """Admin 1 changes only the case of its address, from a snapshot taken
-    before another request moved it and a new account took the old one."""
-
-    app = admins_app()
-    client = signed_in(app)
-    real_lock = admins_module.identity_claim_lock
-    others = {}
-
-    class LockWithAGap:
-        first = True
-
-        def __enter__(self):
-            if LockWithAGap.first:
-                LockWithAGap.first = False
-                others["moved"] = signed_in(app).put("/api/admins/1", json={
-                    "username": "admin01", "email": "moved@example.com"})
-                others["taken"] = signed_in(app).post("/api/admins", json={
-                    "username": "admin03", "email": "admin01@example.com",
-                    "password": "Another-secret1!"})
-            return real_lock.__enter__()
-
-        def __exit__(self, *details):
-            return real_lock.__exit__(*details)
-
-    admins_module.identity_claim_lock = LockWithAGap()
-    try:
-        stale = client.put("/api/admins/1", json={"username": "admin01", "email": "ADMIN01@example.com"})
-    finally:
-        admins_module.identity_claim_lock = real_lock
-
-    assert others["moved"].status_code == 200
-    assert others["taken"].status_code == 201
-    assert stale.status_code == 409
-    holders = [record.username for record in FakeAdmin.store
-               if (record.gmail or "").lower() == "admin01@example.com"]
-    assert holders == ["admin03"]
 
 
 def test_two_demotions_of_one_account_write_one_event(monkeypatch):

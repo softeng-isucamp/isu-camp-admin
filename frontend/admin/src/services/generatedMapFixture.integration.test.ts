@@ -38,11 +38,6 @@ describe("generated map fixture service mode", () => {
     });
     expect(generatedMapFixture.locations[0].code).toMatch(/^OSM (node|way|relation) \d+$/);
     expect(generatedMapFixture.locations[0].code).not.toBe(generatedMapFixture.locations[0].id);
-    await expect(services.locations.savePosition({
-      id: generatedMapFixture.locations[0].id,
-      lat: 16.7201,
-      lng: 121.6901,
-    })).resolves.toMatchObject({ id: generatedMapFixture.locations[0].id, lat: 16.7201, lng: 121.6901 });
     vi.unstubAllEnvs();
   }, 15_000);
 

@@ -10,18 +10,13 @@ covered in tests/location.py and tests/actions.py.
 """
 
 import pytest
-from flask import Flask
 
-import building_types as building_types_route
-from building_types import building_types_bp
 from model.building import (
-    CAN_CONTAIN_LOCATIONS,
     LEGACY_CLASSIFICATION,
     PLACE_CLASSIFICATIONS,
     UNSUPPORTED_CLASSIFICATION,
     Building,
 )
-from model.building_type import BuildingType
 from services import place_classification
 
 
@@ -36,21 +31,11 @@ class FakeType:
         self.can_contain_locations = can_contain_locations
         self.description = description
 
-    to_dict = BuildingType.to_dict
-
 
 VOCABULARY = {
     name: FakeType(index, name, name in HOLDS_LOCATIONS, f"{name} description")
     for index, name in enumerate(ASSIGNABLE, start=1)
 }
-
-
-@pytest.fixture
-def app():
-    app = Flask(__name__)
-    app.config.update(TESTING=True, SECRET_KEY="test-secret")
-    app.register_blueprint(building_types_bp)
-    return app
 
 
 @pytest.fixture
@@ -75,54 +60,11 @@ def test_every_classification_is_named_once_and_includes_legacy():
     assert PLACE_CLASSIFICATIONS == set(ASSIGNABLE) | {"Building"}
 
 
-def test_only_colleges_campus_services_and_legacy_hold_indoor_locations():
-    assert CAN_CONTAIN_LOCATIONS == {"College", "Campus Services", "Building"}
-    for standalone in ("Food", "Parking", "Facility"):
-        assert standalone not in CAN_CONTAIN_LOCATIONS
-
-
 def test_campus_services_keeps_its_space():
     """The User App filters on the exact string."""
 
     assert "Campus Services" in PLACE_CLASSIFICATIONS
     assert "CampusServices" not in PLACE_CLASSIFICATIONS
-
-
-# ==========================================
-# THE ROUTE
-# ==========================================
-
-def test_the_vocabulary_is_served_with_what_each_type_may_hold(app, monkeypatch):
-    monkeypatch.setattr(building_types_route, "admin_required", lambda: (object(), None))
-    monkeypatch.setattr(building_types_route, "all_types", lambda: list(VOCABULARY.values()))
-
-    body = app.test_client().get("/api/building-types").get_json()
-
-    assert [item["name"] for item in body["items"]] == list(ASSIGNABLE)
-    held = {item["name"]: item["canContainLocations"] for item in body["items"]}
-    assert held == {"College": True, "Campus Services": True,
-                    "Food": False, "Parking": False, "Facility": False}
-
-
-def test_the_vocabulary_never_exposes_a_type_id(app, monkeypatch):
-    """Clients filter on names; an id would force each to keep a map of them."""
-
-    monkeypatch.setattr(building_types_route, "admin_required", lambda: (object(), None))
-    monkeypatch.setattr(building_types_route, "all_types", lambda: list(VOCABULARY.values()))
-
-    body = app.test_client().get("/api/building-types").get_json()
-
-    for item in body["items"]:
-        assert "id" not in item and "type_id" not in item
-
-
-def test_the_vocabulary_is_not_public(app, monkeypatch):
-    monkeypatch.setattr(
-        building_types_route, "admin_required",
-        lambda: (None, ({"success": False, "message": "Authentication required"}, 401)),
-    )
-
-    assert app.test_client().get("/api/building-types").status_code == 401
 
 
 # ==========================================

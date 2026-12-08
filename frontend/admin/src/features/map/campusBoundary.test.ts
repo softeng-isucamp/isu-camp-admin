@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   echagueCampusBoundary,
-  formatBoundaryCandidate,
   geometryOnCampus,
   paddedCampusBounds,
   pointOnCampus,
@@ -30,11 +29,5 @@ describe("Echague campus boundary", () => {
     const bounds = paddedCampusBounds(echagueCampusBoundary);
     expect(bounds.south).toBeLessThan(Math.min(...echagueCampusBoundary.map(([lat]) => lat)));
     expect(bounds.east).toBeGreaterThan(Math.max(...echagueCampusBoundary.map(([, lng]) => lng)));
-  });
-
-  it("formats drawn points as a copyable boundary log line", () => {
-    expect(formatBoundaryCandidate([[16.72, 121.69], [16.721, 121.691]])).toBe(
-      "ISU_ECHAGUE_BOUNDARY_CANDIDATE=[[16.72,121.69],[16.721,121.691]]",
-    );
   });
 });

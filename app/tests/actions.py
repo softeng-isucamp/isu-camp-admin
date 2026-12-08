@@ -191,35 +191,21 @@ def test_actions_blueprint_exposes_registered_action_routes(monkeypatch):
 
     paths = {rule.rule for rule in app.url_map.iter_rules()}
 
-    assert "/api/actions/locations" in paths
     assert "/api/actions/locations/<int:location_id>" in paths
-    assert "/api/actions/buildings/<int:building_id>/rooms" in paths
     # Building history comes from public.audit_log via
     # GET /api/locations/<id>/history. The route that read the dropped
     # public.building_history is gone and should not come back.
     assert "/api/actions/buildings/<int:building_id>/history" not in paths
 
 
-def test_actions_blueprint_requires_authentication(monkeypatch):
-    app = Flask(__name__)
-    app.register_blueprint(actions_bp)
-    monkeypatch.setattr(
-        actions_module,
-        "admin_required",
-        lambda: (None, ({"error": "Authentication required"}, 401)),
-    )
+def test_locations_list_shares_deterministic_family_pagination_contract(monkeypatch):
+    app = _list_app(monkeypatch)
+    app.register_blueprint(location_bp)
+    client = app.test_client()
 
-    response = app.test_client().get("/api/actions/locations")
-
-    assert response.status_code == 401
-
-
-def test_actions_locations_share_deterministic_family_pagination_contract(monkeypatch):
-    client = _list_app(monkeypatch).test_client()
-
-    first = client.get("/api/actions/locations?page=1&pageSize=2")
-    second = client.get("/api/actions/locations?page=2&pageSize=2")
-    filtered = client.get("/api/actions/locations?type=Room&buildingId=1&pageSize=1")
+    first = client.get("/api/locations?page=1&pageSize=2")
+    second = client.get("/api/locations?page=2&pageSize=2")
+    filtered = client.get("/api/locations?type=Room&buildingId=1&pageSize=1")
 
     assert first.json["success"] is True
     assert first.json["total"] == 4
@@ -229,18 +215,6 @@ def test_actions_locations_share_deterministic_family_pagination_contract(monkey
     assert [item["id"] for item in second.json["items"]] == ["2", "12"]
     assert filtered.json["total"] == 1
     assert [item["id"] for item in filtered.json["items"]] == ["11"]
-
-
-def test_locations_endpoints_have_identical_list_results(monkeypatch):
-    app = _list_app(monkeypatch)
-    app.register_blueprint(location_bp)
-    params = "?q=room&buildingId=1&page=1&pageSize=1"
-
-    actions_response = app.test_client().get("/api/actions/locations" + params)
-    locations_response = app.test_client().get("/api/locations" + params)
-
-    assert actions_response.status_code == locations_response.status_code == 200
-    assert actions_response.json == locations_response.json
 
 
 def test_actions_location_contract_accepts_restroom_with_canonical_type_id():
@@ -469,27 +443,6 @@ PNG_BYTES = bytes.fromhex("89504e470d0a1a0a") + b"body"
 JPEG_BYTES = bytes.fromhex("ffd8ff") + b"body"
 
 
-def _photo_app(monkeypatch, location=None, building=None, covers=None):
-    """A client whose owners resolve to the covers given in ``covers``."""
-    app = Flask(__name__)
-    app.register_blueprint(actions_bp)
-    monkeypatch.setattr(actions_module, "admin_required", lambda: (object(), None))
-    monkeypatch.setattr(actions_module, "Location", type("LocationModel", (), {"query": FakeQuery(location)}))
-    monkeypatch.setattr(actions_module, "Building", type("BuildingModel", (), {"query": FakeQuery(building)}))
-    lookup = {id(record): cover for record, cover in (covers or {}).items()}
-    monkeypatch.setattr(actions_module, "find_cover", lambda record: lookup.get(id(record)))
-    return app.test_client()
-
-
-def _owner():
-    """An owner record: the image lives in its gallery, not on the row."""
-    return type("Record", (), {})()
-
-
-def _cover(content, mime_type):
-    return type("Cover", (), {"content": content, "mime_type": mime_type})()
-
-
 def _edit_building_app(monkeypatch, has_photo, photo_change, applied):
     app = Flask(__name__)
     app.register_blueprint(actions_bp)
@@ -542,60 +495,6 @@ def test_editing_a_building_without_an_upload_leaves_the_gallery_alone(monkeypat
     # Nothing to apply, so the existing cover is left where it is.
     assert applied == [(building, None, False)]
     assert response.json["hasPhoto"] is True
-
-
-def test_location_photo_is_served_with_its_stored_content_type(monkeypatch):
-    record = _owner()
-    client = _photo_app(monkeypatch, location=record, covers={record: _cover(PNG_BYTES, "image/png")})
-
-    response = client.get("/api/actions/locations/42/photo")
-
-    assert response.status_code == 200
-    assert response.mimetype == "image/png"
-    assert response.data == PNG_BYTES
-
-
-def test_building_photo_is_served_when_the_type_hint_names_a_footprint(monkeypatch):
-    indoor, footprint = _owner(), _owner()
-    client = _photo_app(
-        monkeypatch,
-        location=indoor,
-        building=footprint,
-        covers={indoor: _cover(JPEG_BYTES, "image/jpeg"), footprint: _cover(PNG_BYTES, "image/png")},
-    )
-
-    response = client.get("/api/actions/locations/42/photo?type=Building")
-
-    assert response.status_code == 200
-    assert response.data == PNG_BYTES
-
-
-def test_photo_content_type_is_sniffed_when_the_stored_type_is_missing(monkeypatch):
-    record = _owner()
-    client = _photo_app(monkeypatch, location=record, covers={record: _cover(JPEG_BYTES, None)})
-
-    response = client.get("/api/actions/locations/42/photo")
-
-    assert response.status_code == 200
-    assert response.mimetype == "image/jpeg"
-
-
-def test_photo_request_for_a_row_without_an_image_is_not_found(monkeypatch):
-    """An owner whose gallery is empty has no cover to serve."""
-    client = _photo_app(monkeypatch, location=_owner(), covers={})
-
-    response = client.get("/api/actions/locations/42/photo")
-
-    assert response.status_code == 404
-    assert response.json["success"] is False
-
-
-def test_photo_request_for_an_unknown_id_is_not_found(monkeypatch):
-    client = _photo_app(monkeypatch)
-
-    response = client.get("/api/actions/locations/42/photo")
-
-    assert response.status_code == 404
 
 
 # ==========================================

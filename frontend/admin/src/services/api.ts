@@ -15,9 +15,7 @@ import type {
   LocationDraft,
   LocationPhotoDraft,
   LocationPosition,
-  LocationType,
   MapSavePayload,
-  PlaceClassification,
   Page,
   Pathway,
   RouteNode,
@@ -66,9 +64,7 @@ import { createMockAuditLogs } from "./fixtures/mockAuditLogs";
 import { createMockUsers } from "./fixtures/mockUsers";
 import { generateDashboardAnalytics } from "./fixtures/dashboardAnalytics";
 import { generateDecisionAnalytics } from "./fixtures/decisionAnalytics";
-import { backendLocationType, indoorLocationTypes, isLocationContainer, isPlace, isUnclassifiedPlace, classificationFromBackend, isPlaceClassification, LocationPolicyError, locationPolicy, normalizeLocationKey, placeFieldsFromBackendType, type BackendLocationType } from "../lib/locationPolicy";
-import type { Building as NetworkBuilding, BuildingWriteRequest, MapDraftSaveRequest, NetworkSnapshot, Pathway as NetworkPathway, PathwayWriteRequest, RouteNode as NetworkRouteNode, RouteNodeWriteRequest } from "./network";
-import { createCanonicalNetworkStore, normalizeBuilding, normalizePathway, normalizeRouteNode, validatePathway } from "./network";
+import { backendLocationType, indoorLocationTypes, isPlace, isUnclassifiedPlace, classificationFromBackend, isPlaceClassification, LocationPolicyError, locationPolicy, normalizeLocationKey, placeFieldsFromBackendType, type BackendLocationType } from "../lib/locationPolicy";
 
 
 
@@ -165,49 +161,6 @@ export const normalizeBackendDashboardSummary = (raw: unknown): DashboardSummary
   }
 };
 const nonNegInt = z.number().int().nonnegative();
-const analyticsTotalsSchema = z.object({
-  activeUsers: nonNegInt,
-  searches: nonNegInt,
-  visits: nonNegInt,
-  arrivalRate: z.number().min(0).max(1),
-});
-const dashboardAnalyticsSchema = z.object({
-  range: z.union([z.enum(["week", "month", "all"]), z.string().regex(/^year-\d{4}$/).transform((value) => value as `year-${number}`)]),
-  current: analyticsTotalsSchema,
-  previous: analyticsTotalsSchema.nullable(),
-  timeline: z.array(z.object({ date: z.string().min(1), searches: nonNegInt, visits: nonNegInt })),
-  visitsByAccountType: z.object({ student: nonNegInt, teacher: nonNegInt, visitor: nonNegInt }),
-  visitsByDestinationType: z.object({ Building: nonNegInt, Room: nonNegInt, Laboratory: nonNegInt, Office: nonNegInt, Restroom: nonNegInt }),
-  registrations: z.array(z.object({ date: z.string().min(1), student: nonNegInt, teacher: nonNegInt, visitor: nonNegInt })),
-  topDestinations: z.array(z.object({
-    rank: z.string().min(1),
-    locationId: z.string().min(1).optional(),
-    name: z.string().min(1),
-    context: z.string(),
-    searches: nonNegInt,
-    visits: nonNegInt,
-  })),
-  completeness: z.array(z.object({
-    key: z.enum(["photo", "description", "keywords", "mapPin"]),
-    label: z.string(),
-    complete: nonNegInt,
-    total: nonNegInt,
-  })),
-  completenessTotal: nonNegInt,
-});
-
-/**
- * Contract for `GET /api/dashboard/analytics`, served by
- * `app/services/dashboard_analytics.py`. Visit figures arrive as zeros until the
- * User App sends an arrival event, so an empty Visits chart is the backend
- * reporting honestly rather than a fetch that failed.
- */
-export const normalizeBackendDashboardAnalytics = (raw: unknown): DashboardAnalytics => {
-  const value = raw && typeof raw === "object" && "data" in raw ? (raw as { data: unknown }).data : raw;
-  const parsed = dashboardAnalyticsSchema.safeParse(value);
-  if (!parsed.success) throw new InvalidResponseError("Backend returned malformed dashboard analytics.");
-  return { ...parsed.data, topDestinations: parsed.data.topDestinations.map(withNormalizedLocationKey) };
-};
 const placeRefSchema = z.object({ id: z.string().min(1), name: z.string() });
 const decisionAnalyticsSchema = z.object({
   range: z.union([z.enum(["week", "month", "all"]), z.string().regex(/^year-\d{4}$/).transform((value) => value as `year-${number}`)]),
@@ -386,7 +339,6 @@ const localAdapter = createLocalAdapter(
   !USE_HTTP_API && typeof sessionStorage !== "undefined" ? sessionStorage : null,
 );
 const mapLocations = locations;
-const mapBuildings = generatedMapFixture ? generatedMapFixture.buildings : buildings;
 const mapNodes = generatedMapFixture ? generatedMapFixture.nodes : routeNodes;
 const mapPathways = generatedMapFixture ? generatedMapFixture.pathways : pathways;
 const normalizeMapPathway = (pathway: Pathway): Pathway => {
@@ -540,35 +492,9 @@ const serializeRouteNode = (node: Omit<RouteNode, "id">, status = node.status?.t
     status,
   };
 };
-
-const pathPointWritePayload = (pathwayId: number, sequenceNo: number, [latitude, longitude]: [number, number]) => ({
-  pathway_id: pathwayId,
-  sequence_no: sequenceNo,
-  latitude,
-  longitude,
-  node_type: "Waypoint",
-  status: "active",
-});
-
-/** Path Points are replaced in one request that commits or rolls back whole, so a refusal leaves the pathway as it was. */
-const actionablePathPointError = (pathwayId: string, cause: unknown) => {
-  if (cause instanceof RequestError && (cause.kind === "session" || cause.kind === "outcome_unknown" || cause.kind === "invalid_response")) return cause;
-  return new RequestError(cause instanceof RequestError ? cause.kind : "server", {
-    message: "The pathway's points couldn't be saved, and the pathway was left as it was. Check the points and try again.",
-    detail: `Could not persist Path Points for Pathway ${pathwayId}: ${cause instanceof Error ? cause.message : String(cause)}`,
-    cause,
-  });
-};
-
 /** The record has no server id, so it was never saved; the id stays in `detail` for developers. */
 const unsavedRecordError = (record: string, id: string) =>
   new RequestError("not_found", { message: `This ${record} hasn't been saved to the server yet. Reload the map and try again.`, detail: `${record} "${id}" has no database ID.` });
-const canonicalNetwork = createCanonicalNetworkStore(
-  generatedMapFixture
-    ? { buildings: generatedMapFixture.buildings, nodes: generatedMapFixture.nodes, pathways: generatedMapFixture.pathways, locationBuildings: generatedMapFixture.locations.filter((location: Location) => isLocationContainer(location)) }
-    : { buildings, nodes: routeNodes, pathways, locationBuildings: locations.filter((location) => isLocationContainer(location)).map((location) => ({ id: location.id, name: location.name })) },
-  !USE_HTTP_API && typeof sessionStorage !== "undefined" ? sessionStorage : null,
-);
 
 /**
  * A rejected fetch means nothing was confirmed: a read simply failed, but a write may or may not have been
@@ -749,22 +675,6 @@ const failIfConfigured = (key: FailureKey) => {
 // ==========================================
 
 export interface Services {
-  network: {
-    snapshot(): Promise<NetworkSnapshot>;
-    buildings(): Promise<NetworkBuilding[]>;
-    routeNodes(): Promise<NetworkRouteNode[]>;
-    pathways(): Promise<NetworkPathway[]>;
-    saveBuilding(building: BuildingWriteRequest): Promise<NetworkBuilding>;
-    saveRouteNode(node: RouteNodeWriteRequest): Promise<NetworkRouteNode>;
-    associateEntrance(nodeId: string, buildingId: string): Promise<NetworkRouteNode>;
-    clearEntranceAssociation(nodeId: string): Promise<NetworkRouteNode>;
-    savePathway(pathway: PathwayWriteRequest): Promise<NetworkPathway>;
-    closePathway(id: string): Promise<NetworkPathway>;
-    reopenPathway(id: string): Promise<NetworkPathway>;
-    removePathway(id: string, confirmed?: boolean): Promise<void>;
-    saveMapDraft(draft: MapDraftSaveRequest): Promise<NetworkSnapshot>;
-  };
-
   profile: ReturnType<typeof createProfileService>;
   auth: {
     /**
@@ -815,12 +725,8 @@ export interface Services {
 
     getPhotos(id: string, type?: BackendLocationType): Promise<LocationPhotoDraft[]>;
 
-    savePosition(position: LocationPosition): Promise<Location>;
 
     saveIndoorPosition(position: LocationPosition & { buildingId: string }): Promise<Location>;
-
-    getPhoto(id: string, type?: BackendLocationType): Promise<Blob>;
-
     remove(id: string, type?: BackendLocationType): Promise<void>;
   };
 
@@ -936,9 +842,6 @@ export interface Services {
     updatePathway(pathway: Pathway): Promise<Pathway>;
 
     deletePathway(id: string): Promise<void>;
-
-    replacePathPoints(pathwayId: string, points: [number, number][]): Promise<void>;
-
     save(
       edit?: MapSavePayload
     ): Promise<void>;
@@ -1099,78 +1002,6 @@ const photoGalleryKey = (id: string, type: BackendLocationType | undefined) => `
 const typeQuery = (type: BackendLocationType | undefined) => type ? `?type=${encodeURIComponent(type)}` : "";
 
 export const services: Services = {
-
-  // ========================================
-  // CANONICAL WALKING NETWORK
-  // ========================================
-
-  network: {
-    snapshot: async () => USE_HTTP_API
-      ? apiJson<NetworkSnapshot>("/api/network")
-      : wait(canonicalNetwork.snapshot()),
-    buildings: async () => USE_HTTP_API
-      ? apiJson<NetworkBuilding[]>("/api/network/buildings")
-      : wait(canonicalNetwork.buildings()),
-    routeNodes: async () => USE_HTTP_API
-      ? apiJson<NetworkRouteNode[]>("/api/network/route-nodes")
-      : wait(canonicalNetwork.routeNodes()),
-    pathways: async () => USE_HTTP_API
-      ? apiJson<NetworkPathway[]>("/api/network/pathways")
-      : wait(canonicalNetwork.pathways()),
-    saveBuilding: async (building) => {
-      const next = { ...building, id: building.id ?? `building-${Date.now()}` };
-      if (USE_HTTP_API) return apiJson<NetworkBuilding>(`/api/network/buildings${building.id ? `/${encodeURIComponent(building.id)}` : ""}`, { method: building.id ? "PUT" : "POST", body: JSON.stringify(next) });
-      const current = canonicalNetwork.snapshot();
-      const index = current.buildings.findIndex((item) => item.id === next.id);
-      if (index >= 0) current.buildings[index] = next;
-      else current.buildings.push(next);
-      return wait(canonicalNetwork.save(current).buildings.find((item) => item.id === next.id)!);
-    },
-    saveRouteNode: async (node) => {
-      const next = { ...node, id: node.id ?? `node-${Date.now()}` } as NetworkRouteNode;
-      if (USE_HTTP_API) return apiJson<NetworkRouteNode>(`/api/network/route-nodes${node.id ? `/${encodeURIComponent(node.id)}` : ""}`, { method: node.id ? "PUT" : "POST", body: JSON.stringify(next) });
-      const current = canonicalNetwork.snapshot();
-      const index = current.routeNodes.findIndex((item) => item.id === next.id);
-      if (index >= 0) current.routeNodes[index] = next;
-      else current.routeNodes.push(next);
-      return wait(canonicalNetwork.save(current).routeNodes.find((item) => item.id === next.id)!);
-    },
-    associateEntrance: async (nodeId, buildingId) => {
-      if (USE_HTTP_API) return apiJson<NetworkRouteNode>(`/api/network/route-nodes/${encodeURIComponent(nodeId)}/entrance`, { method: "POST", body: JSON.stringify({ buildingId }) });
-      return wait(canonicalNetwork.associateEntrance(nodeId, buildingId));
-    },
-    clearEntranceAssociation: async (nodeId) => {
-      if (USE_HTTP_API) return apiJson<NetworkRouteNode>(`/api/network/route-nodes/${encodeURIComponent(nodeId)}/entrance`, { method: "DELETE" });
-      return wait(canonicalNetwork.clearEntranceAssociation(nodeId));
-    },
-    savePathway: async (pathway) => {
-      const next = { ...pathway, id: pathway.id ?? `pathway-${Date.now()}` } as NetworkPathway;
-      if (USE_HTTP_API) return apiJson<NetworkPathway>(`/api/network/pathways${pathway.id ? `/${encodeURIComponent(pathway.id)}` : ""}`, { method: pathway.id ? "PUT" : "POST", body: JSON.stringify(next) });
-      return wait(canonicalNetwork.savePathway(next));
-    },
-    closePathway: async (id) => {
-      if (USE_HTTP_API) return apiJson<NetworkPathway>(`/api/network/pathways/${encodeURIComponent(id)}/close`, { method: "POST" });
-      return wait(canonicalNetwork.closePathway(id));
-    },
-    reopenPathway: async (id) => {
-      if (USE_HTTP_API) return apiJson<NetworkPathway>(`/api/network/pathways/${encodeURIComponent(id)}/reopen`, { method: "POST" });
-      return wait(canonicalNetwork.reopenPathway(id));
-    },
-    removePathway: async (id, confirmed = false) => {
-      if (USE_HTTP_API) {
-        await apiJson<unknown>(`/api/network/pathways/${encodeURIComponent(id)}`, { method: "DELETE", body: JSON.stringify({ confirmed }) });
-        return;
-      }
-      canonicalNetwork.removePathway(id, confirmed);
-      await wait(undefined);
-    },
-    saveMapDraft: async (draft) => {
-      if (USE_HTTP_API) return apiJson<NetworkSnapshot>("/api/network/map-draft", { method: "POST", body: JSON.stringify(draft) });
-      const current = canonicalNetwork.snapshot();
-      const next = { ...current, ...draft };
-      return wait(canonicalNetwork.save(next));
-    },
-  },
 
   // ========================================
   // AUTHENTICATION
@@ -1401,10 +1232,8 @@ export const services: Services = {
   dashboard: {
 
     analytics: async (range = "week") => {
-      if (USE_HTTP_API) {
-        const raw = await apiJson<unknown>(`/api/dashboard/analytics?range=${encodeURIComponent(range)}`);
-        return normalizeBackendDashboardAnalytics(raw);
-      }
+      // Only the fixture serves these; the dashboard never asks the real backend.
+      if (USE_HTTP_API) throw new Error("Dashboard analytics are only available in fixture mode.");
       return wait(generateDashboardAnalytics(range, locations, Date.now(), localAdapter.buildings.list()));
     },
 
@@ -1605,15 +1434,6 @@ export const services: Services = {
       return location?.photo ? [{ id: "legacy", name: location.photo.name, type: location.photo.type, previewUrl: location.photo.dataUrl, isCover: true }] : [];
     },
 
-    savePosition: async (position) => {
-      if (USE_HTTP_API) {
-        throw new Error("Moving a location on the map isn't available with the server yet.");
-      }
-      const location = localAdapter.locations.savePosition(position.id, position.lat, position.lng);
-      addAudit("Positioned Location", location.name, "Admin", location.id);
-      return wait(clone(location));
-    },
-
     saveIndoorPosition: async ({ id, buildingId, lat, lng }) => {
       if (USE_HTTP_API) {
         const buildingNumber = Number(buildingId);
@@ -1630,16 +1450,6 @@ export const services: Services = {
       const location = localAdapter.locations.saveIndoorPosition(id, buildingId, lat, lng);
       addAudit(lat === null ? "Cleared Indoor Marker" : "Positioned Indoor Location", location.name, "Admin", location.id);
       return wait(location);
-    },
-
-    getPhoto: async (id, type) => {
-      if (USE_HTTP_API) {
-        const typeQuery = type ? `?type=${encodeURIComponent(type)}` : "";
-        return apiBlob(`/api/actions/locations/${encodeURIComponent(id)}/photo${typeQuery}`);
-      }
-      const location = locations.find((item) => item.id === id);
-      if (!location?.photo?.dataUrl) throw new Error("This location has no photo to show.");
-      return fetch(location.photo.dataUrl).then((response) => response.blob());
     },
 
 
@@ -1733,17 +1543,12 @@ export const services: Services = {
         const body = JSON.stringify({
           username: draft.username,
           email: draft.email,
-          // An empty password on edit leaves the stored one alone.
           ...(draft.password ? { password: draft.password } : {}),
-          // A role is only chosen when adding; the edit route is for one's own sign-in details.
-          ...(!draft.id && draft.role ? { role: draft.role } : {}),
-          // Only an administrator has switches, and only when adding; a superadmin never sends any.
-          ...(!draft.id && draft.role !== "superadmin" && draft.permissions ? { permissions: draft.permissions } : {}),
+          ...(draft.role ? { role: draft.role } : {}),
+          // Only an administrator has switches; a superadmin never sends any.
+          ...(draft.role !== "superadmin" && draft.permissions ? { permissions: draft.permissions } : {}),
         });
-        const response = await apiJson<{ admin: AdminAccount }>(
-          draft.id ? `/api/admins/${encodeURIComponent(draft.id)}` : "/api/admins",
-          { method: draft.id ? "PUT" : "POST", body },
-        );
+        const response = await apiJson<{ admin: AdminAccount }>("/api/admins", { method: "POST", body });
         return normalizeAdmin(response.admin);
       }
       return wait(await localAdmins.save(draft));
@@ -1900,18 +1705,9 @@ export const services: Services = {
       const { building: removed, locationIds } = localAdapter.buildings.remove(id);
       const removedIds = new Set([id, ...locationIds]);
       // purge_building keeps each waypoint and only nulls its reference (SET NULL), so route nodes stay on the map
-      // but no longer name the deleted Building or its Locations, in the legacy list and the canonical network alike.
+      // but no longer name the deleted Building or its Locations.
       new Set([...mapNodes, ...routeNodes]).forEach((node) => {
         if (node.associatedPlaceId && removedIds.has(node.associatedPlaceId)) node.associatedPlaceId = null;
-      });
-      const network = canonicalNetwork.snapshot();
-      canonicalNetwork.save({
-        ...network,
-        buildings: network.buildings.filter((building) => building.id !== id),
-        routeNodes: network.routeNodes.map((node) => {
-          const buildingId = (node as { buildingId?: string | null }).buildingId;
-          return buildingId && removedIds.has(buildingId) ? ({ ...node, type: "access_point", buildingId: null } as typeof node) : node;
-        }),
       });
       if (removed) addAudit("Removed Building", removed.name, "Admin", removed.id);
       return wait(undefined);
@@ -2065,173 +1861,17 @@ export const services: Services = {
     // or delete could only drag a shape that kept its vertex count, and a
     // refusal partway through left the Pathway stored with half of its new
     // shape. The server replaces the whole sequence in one transaction.
-    replacePathPoints: async (pathwayId, points) => {
-      if (!USE_HTTP_API) return;
-      const numericPathwayId = Number(pathwayId);
-      if (!Number.isInteger(numericPathwayId)) throw unsavedRecordError("pathway", pathwayId);
-      try {
-        await apiJson<unknown>(`/api/pathways/${numericPathwayId}/points`, {
-          method: "PUT",
-          body: JSON.stringify({
-            path_points: points.map((point, index) => pathPointWritePayload(numericPathwayId, index + 1, point)),
-          }),
-        });
-      } catch (cause) {
-        throw actionablePathPointError(pathwayId, cause);
-      }
-    },
 
 
     save: async (edit) => {
-
       if (USE_HTTP_API) {
-        // Location coordinates are authoritative in Locations. Keep the
-        // broader map draft endpoint for geometry/network data, but route
-        // point writes through the narrow operation first.
-        if (edit?.selected?.type === "location" && edit.place) {
-          await services.locations.savePosition({ id: edit.selected.id, lat: edit.place[0], lng: edit.place[1] });
-        }
-        if (edit?.movedLocation) {
-          await services.locations.savePosition(edit.movedLocation);
-        }
         await apiJson<unknown>("/api/map/save", {
           method: "POST",
-          body: JSON.stringify(edit ? { ...edit, buildings: edit.buildings?.map(buildingWritePayload), selected: edit.selected?.type === "location" ? undefined : edit.selected, place: edit.selected?.type === "location" ? undefined : edit.place, movedLocation: undefined } : {}),
+          body: JSON.stringify({ buildings: edit?.buildings?.map(buildingWritePayload) }),
         });
         return;
       }
 
-      // ------------------------------------
-      // Selected Location / Node
-      // ------------------------------------
-
-      if (
-        edit?.selected &&
-        edit.place
-      ) {
-
-        const location =
-          locations.find(
-            (item) =>
-              item.id ===
-              edit.selected?.id
-          );
-
-        const node =
-          routeNodes.find(
-            (item) =>
-              item.id ===
-              edit.selected?.id
-          );
-
-
-        if (location) {
-          localAdapter.locations.savePosition(location.id, edit.place[0], edit.place[1]);
-
-        } else if (node) {
-
-          node.lat =
-            edit.place[0];
-
-          node.lng =
-            edit.place[1];
-        }
-      }
-
-
-      // ------------------------------------
-      // Moved Location
-      // ------------------------------------
-
-      if (
-        edit?.movedLocation
-      ) {
-
-        const location =
-          locations.find(
-            (item) =>
-              item.id ===
-              edit.movedLocation?.id
-          );
-
-        if (location) {
-          localAdapter.locations.savePosition(location.id, edit.movedLocation.lat, edit.movedLocation.lng);
-        }
-      }
-
-
-      // ------------------------------------
-      // Moved Node
-      // ------------------------------------
-
-      if (
-        edit?.movedNode
-      ) {
-
-        const node =
-          routeNodes.find(
-            (item) =>
-              item.id ===
-              edit.movedNode?.id
-          );
-
-        if (node) {
-
-          node.lat =
-            edit.movedNode.lat;
-
-          node.lng =
-            edit.movedNode.lng;
-        }
-      }
-
-
-      // ------------------------------------
-      // New Node
-      // ------------------------------------
-
-      if (
-        edit?.newNode
-      ) {
-
-        routeNodes.push({
-
-          id:
-            `node-${Date.now()}`,
-
-          name:
-            edit.newNode.name,
-
-          nodeType:
-            edit.newNode.nodeType,
-
-          associatedPlaceId:
-            edit.newNode
-              .associatedPlaceId ||
-            null,
-
-          lat:
-            edit.newNode.lat,
-
-          lng:
-            edit.newNode.lng,
-        });
-      }
-
-      if (edit?.locations) {
-        edit.locations.forEach((location) => {
-          const index = locations.findIndex((item) => item.id === location.id);
-          if (index >= 0) locations[index] = clone(location);
-          else locations.push(clone(location));
-        });
-      }
-      if (edit?.nodes) {
-        edit.nodes.forEach((node) => {
-          const index = routeNodes.findIndex((item) => item.id === node.id);
-          if (index >= 0) routeNodes[index] = clone(node);
-          else routeNodes.push(clone(node));
-        });
-      }
       if (edit?.buildings) {
         edit.buildings.forEach((building) => {
           const index = buildings.findIndex((item) => item.id === building.id);
@@ -2239,141 +1879,6 @@ export const services: Services = {
           else buildings.push(clone(building));
         });
       }
-      if (edit?.pathways) {
-        edit.pathways.forEach((pathway) => {
-          const index = pathways.findIndex((item) => item.id === pathway.id);
-          if (index >= 0) pathways[index] = clone(pathway);
-          else pathways.push(clone(pathway));
-        });
-      }
-
-
-      // ------------------------------------
-      // Path Points
-      // ------------------------------------
-
-      if (
-        edit?.selected &&
-        edit.pathPoints
-      ) {
-
-        const path =
-          pathways.find(
-            (item) =>
-              item.id ===
-              edit.selected?.id
-          );
-
-        if (path) {
-
-          path.pathPoints =
-            clone(
-              edit.pathPoints
-            );
-        }
-      }
-
-
-      // ------------------------------------
-      // Updated Path
-      // ------------------------------------
-
-      if (
-        edit?.updatedPath
-      ) {
-
-        const path =
-          pathways.find(
-            (item) =>
-              item.id ===
-              edit.updatedPath?.id
-          );
-
-        if (path) {
-
-          path.pathPoints =
-            clone(
-              edit.updatedPath
-                .pathPoints
-            );
-        }
-      }
-
-
-      // ------------------------------------
-      // Area Points
-      // ------------------------------------
-
-      if (
-        edit?.areaPoints &&
-        edit.areaPoints.length >= 3
-      ) {
-
-        buildings.push({
-
-          id:
-            `area-${Date.now()}`,
-
-          name:
-            "Drawn Campus Area",
-
-          code:
-            "AREA-DRAFT",
-
-          points:
-            clone(
-              edit.areaPoints
-            ),
-        });
-      }
-
-      // Keep the legacy-shaped Map Editor payload and the canonical Walking
-      // Network store in sync so a draft saved by Map Editor is immediately
-      // visible through the shared network seam.
-      const canonical = canonicalNetwork.snapshot();
-      const mergeById = <T extends { id: string }>(original: T[], changed: T[]) => {
-        const changes = new Map(changed.map((item) => [item.id, item]));
-        return original
-          .map((item) => changes.get(item.id) ?? item)
-          .concat(changed.filter((item) => !original.some((candidate) => candidate.id === item.id)));
-      };
-      const changedNodes = (edit?.nodes ?? []).map(normalizeRouteNode);
-      const toCanonicalPathway = (pathway: Pathway): NetworkPathway => {
-        const normalized = normalizePathway(pathway);
-        return { ...normalized, type: normalized.type ?? "Walkway", direction: normalized.direction ?? "two_way", allowedModes: normalized.allowedModes?.length ? normalized.allowedModes : ["walking"] };
-      };
-      const changedPathways: NetworkPathway[] = (edit?.pathways ?? []).map(toCanonicalPathway);
-      const changedBuildings = (edit?.buildings ?? []).map((building) => normalizeBuilding(building));
-      if (edit?.movedNode) {
-        const node = routeNodes.find((candidate) => candidate.id === edit.movedNode?.id);
-        if (node) changedNodes.push(normalizeRouteNode(node));
-      }
-      if (edit?.selected?.type === "node" && edit.place) {
-        const node = routeNodes.find((candidate) => candidate.id === edit.selected?.id);
-        if (node) changedNodes.push(normalizeRouteNode(node));
-      }
-      if (edit?.updatedPath) {
-        const pathway = pathways.find((candidate) => candidate.id === edit.updatedPath?.id);
-        if (pathway) changedPathways.push(toCanonicalPathway(pathway));
-      }
-      if (edit?.selected?.type === "pathway" && edit.pathPoints) {
-        const pathway = pathways.find((candidate) => candidate.id === edit.selected?.id);
-        if (pathway) changedPathways.push(toCanonicalPathway(pathway));
-      }
-      if (changedNodes.length || changedPathways.length || changedBuildings.length) {
-        canonicalNetwork.save({
-          ...canonical,
-          routeNodes: mergeById(canonical.routeNodes, changedNodes),
-          pathways: mergeById(canonical.pathways, changedPathways).map((pathway) => ({
-            ...pathway,
-            type: pathway.type ?? "Walkway",
-            direction: pathway.direction ?? "two_way",
-            allowedModes: pathway.allowedModes?.length ? pathway.allowedModes : ["walking"],
-          })),
-          buildings: mergeById(canonical.buildings, changedBuildings),
-        });
-      }
-
 
       addAudit(
         "Updated Map",
