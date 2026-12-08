@@ -1854,15 +1854,6 @@ export const services: Services = {
       await apiJson<unknown>(`/api/pathways/${pathwayId}`, { method: "DELETE" });
     },
 
-    // One request, because reshaping a Pathway is one operation. Reconciled
-    // here instead - a PUT per surviving vertex, a POST per new one, a DELETE
-    // per dropped one - the same reshape reached the server as three different
-    // kinds of write, so an administrator who may edit the network but not add
-    // or delete could only drag a shape that kept its vertex count, and a
-    // refusal partway through left the Pathway stored with half of its new
-    // shape. The server replaces the whole sequence in one transaction.
-
-
     save: async (edit) => {
       if (USE_HTTP_API) {
         await apiJson<unknown>("/api/map/save", {

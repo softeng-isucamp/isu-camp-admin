@@ -674,6 +674,56 @@ def vertices(*latitudes):
     ]
 
 
+def test_reshaping_a_pathway_with_more_vertices_needs_only_edit(app):
+    """The portal saves a reshape with PUT /api/pathways/<id>. The vertices it
+    stores are new records, but the operation is one Edit Pathway."""
+
+    add_network(app, points=2)
+    add_admin(app, only("edit"))
+
+    response = signed_in(app).put("/api/pathways/1", json={
+        "path_points": vertices(16.71, 16.72, 16.73, 16.74),
+    })
+
+    assert response.status_code == 200
+    assert shape_of(app) == [(1, 16.71), (2, 16.72), (3, 16.73), (4, 16.74)]
+
+
+def test_reshaping_a_pathway_with_fewer_vertices_needs_only_edit(app):
+    add_network(app, points=4)
+    add_admin(app, only("edit"))
+
+    response = signed_in(app).put("/api/pathways/1", json={"path_points": vertices(16.71)})
+
+    assert response.status_code == 200
+    assert shape_of(app) == [(1, 16.71)]
+
+
+def test_a_refused_reshape_leaves_the_whole_shape_unchanged(app):
+    add_network(app, points=3)
+    add_admin(app, without("edit"))
+    before = shape_of(app)
+
+    response = signed_in(app).put("/api/pathways/1", json={
+        "path_points": vertices(16.71, 16.72, 16.73, 16.74, 16.75),
+    })
+
+    assert response.status_code == 403
+    assert response.json["code"] == "PERMISSION_DENIED"
+    assert shape_of(app) == before
+
+
+def test_add_alone_cannot_reshape_a_pathway(app):
+    add_network(app, points=2)
+    add_admin(app, only("add"))
+    before = shape_of(app)
+
+    response = signed_in(app).put("/api/pathways/1", json={"path_points": vertices(16.71, 16.72, 16.73)})
+
+    assert response.status_code == 403
+    assert shape_of(app) == before
+
+
 def test_creating_a_pathway_with_its_vertices_needs_only_add(app):
     """Initial creation carries the shape with it, so it is one add."""
 

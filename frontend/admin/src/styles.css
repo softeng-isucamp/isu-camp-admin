@@ -440,6 +440,10 @@ main {
   color: var(--green);
   border: 1px solid var(--border);
 }
+.btn-danger {
+  background: var(--danger);
+  color: #fff;
+}
 .metric-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2191,6 +2195,15 @@ td small {
 .btn-subtle:hover {
   background: #edf2ef;
   color: #191c1d;
+}
+.btn-danger {
+  background: #dc2626;
+  color: #ffffff;
+  border: none;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.25);
+}
+.btn-danger:hover {
+  background: #b91c1c;
 }
 .field-group {
   display: flex;

@@ -616,3 +616,59 @@ def test_a_classified_place_cannot_be_sent_back_to_legacy(monkeypatch):
 
     assert response.status_code == 400
     assert building.type_id == PLACE_TYPES["Parking"].type_id
+
+
+def _gallery_photo_app(monkeypatch, location=None, building=None, photos=None):
+    """A client whose owners resolve to the gallery photos given in ``photos``."""
+    app = Flask(__name__)
+    app.register_blueprint(actions_bp)
+    monkeypatch.setattr(actions_module, "admin_required", lambda: (object(), None))
+    monkeypatch.setattr(actions_module, "Location", type("LocationModel", (), {"query": FakeQuery(location)}))
+    monkeypatch.setattr(actions_module, "Building", type("BuildingModel", (), {"query": FakeQuery(building)}))
+    lookup = {id(record): photo for record, photo in (photos or {}).items()}
+    monkeypatch.setattr(actions_module, "find_photo", lambda record, photo_id: lookup.get(id(record)))
+    return app.test_client()
+
+
+def _gallery_owner_record():
+    return type("Record", (), {})()
+
+
+def _gallery_photo(content, mime_type):
+    return type("Photo", (), {"content": content, "mime_type": mime_type})()
+
+
+def test_gallery_photo_is_served_with_its_stored_content_type(monkeypatch):
+    record = _gallery_owner_record()
+    client = _gallery_photo_app(monkeypatch, location=record, photos={record: _gallery_photo(PNG_BYTES, "image/png")})
+
+    response = client.get("/api/actions/locations/42/photos/7")
+
+    assert response.status_code == 200
+    assert response.mimetype == "image/png"
+    assert response.data == PNG_BYTES
+
+
+def test_gallery_photo_comes_from_the_footprint_when_the_type_hint_names_one(monkeypatch):
+    indoor, footprint = _gallery_owner_record(), _gallery_owner_record()
+    client = _gallery_photo_app(
+        monkeypatch,
+        location=indoor,
+        building=footprint,
+        photos={indoor: _gallery_photo(JPEG_BYTES, "image/jpeg"), footprint: _gallery_photo(PNG_BYTES, "image/png")},
+    )
+
+    response = client.get("/api/actions/locations/42/photos/7?type=Building")
+
+    assert response.status_code == 200
+    assert response.data == PNG_BYTES
+
+
+def test_gallery_photo_content_type_is_sniffed_when_the_stored_type_is_not_servable(monkeypatch):
+    record = _gallery_owner_record()
+    client = _gallery_photo_app(monkeypatch, location=record, photos={record: _gallery_photo(JPEG_BYTES, None)})
+
+    response = client.get("/api/actions/locations/42/photos/7")
+
+    assert response.status_code == 200
+    assert response.mimetype == "image/jpeg"
