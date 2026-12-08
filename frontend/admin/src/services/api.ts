@@ -161,49 +161,6 @@ export const normalizeBackendDashboardSummary = (raw: unknown): DashboardSummary
   }
 };
 const nonNegInt = z.number().int().nonnegative();
-const analyticsTotalsSchema = z.object({
-  activeUsers: nonNegInt,
-  searches: nonNegInt,
-  visits: nonNegInt,
-  arrivalRate: z.number().min(0).max(1),
-});
-const dashboardAnalyticsSchema = z.object({
-  range: z.union([z.enum(["week", "month", "all"]), z.string().regex(/^year-\d{4}$/).transform((value) => value as `year-${number}`)]),
-  current: analyticsTotalsSchema,
-  previous: analyticsTotalsSchema.nullable(),
-  timeline: z.array(z.object({ date: z.string().min(1), searches: nonNegInt, visits: nonNegInt })),
-  visitsByAccountType: z.object({ student: nonNegInt, teacher: nonNegInt, visitor: nonNegInt }),
-  visitsByDestinationType: z.object({ Building: nonNegInt, Room: nonNegInt, Laboratory: nonNegInt, Office: nonNegInt, Restroom: nonNegInt }),
-  registrations: z.array(z.object({ date: z.string().min(1), student: nonNegInt, teacher: nonNegInt, visitor: nonNegInt })),
-  topDestinations: z.array(z.object({
-    rank: z.string().min(1),
-    locationId: z.string().min(1).optional(),
-    name: z.string().min(1),
-    context: z.string(),
-    searches: nonNegInt,
-    visits: nonNegInt,
-  })),
-  completeness: z.array(z.object({
-    key: z.enum(["photo", "description", "keywords", "mapPin"]),
-    label: z.string(),
-    complete: nonNegInt,
-    total: nonNegInt,
-  })),
-  completenessTotal: nonNegInt,
-});
-
-/**
- * Contract for `GET /api/dashboard/analytics`, served by
- * `app/services/dashboard_analytics.py`. Visit figures arrive as zeros until the
- * User App sends an arrival event, so an empty Visits chart is the backend
- * reporting honestly rather than a fetch that failed.
- */
-export const normalizeBackendDashboardAnalytics = (raw: unknown): DashboardAnalytics => {
-  const value = raw && typeof raw === "object" && "data" in raw ? (raw as { data: unknown }).data : raw;
-  const parsed = dashboardAnalyticsSchema.safeParse(value);
-  if (!parsed.success) throw new InvalidResponseError("Backend returned malformed dashboard analytics.");
-  return { ...parsed.data, topDestinations: parsed.data.topDestinations.map(withNormalizedLocationKey) };
-};
 const placeRefSchema = z.object({ id: z.string().min(1), name: z.string() });
 const decisionAnalyticsSchema = z.object({
   range: z.union([z.enum(["week", "month", "all"]), z.string().regex(/^year-\d{4}$/).transform((value) => value as `year-${number}`)]),
@@ -768,7 +725,6 @@ export interface Services {
 
     getPhotos(id: string, type?: BackendLocationType): Promise<LocationPhotoDraft[]>;
 
-    savePosition(position: LocationPosition): Promise<Location>;
 
     saveIndoorPosition(position: LocationPosition & { buildingId: string }): Promise<Location>;
     remove(id: string, type?: BackendLocationType): Promise<void>;
@@ -1276,10 +1232,8 @@ export const services: Services = {
   dashboard: {
 
     analytics: async (range = "week") => {
-      if (USE_HTTP_API) {
-        const raw = await apiJson<unknown>(`/api/dashboard/analytics?range=${encodeURIComponent(range)}`);
-        return normalizeBackendDashboardAnalytics(raw);
-      }
+      // Only the fixture serves these; the dashboard never asks the real backend.
+      if (USE_HTTP_API) throw new Error("Dashboard analytics are only available in fixture mode.");
       return wait(generateDashboardAnalytics(range, locations, Date.now(), localAdapter.buildings.list()));
     },
 
@@ -1480,15 +1434,6 @@ export const services: Services = {
       return location?.photo ? [{ id: "legacy", name: location.photo.name, type: location.photo.type, previewUrl: location.photo.dataUrl, isCover: true }] : [];
     },
 
-    savePosition: async (position) => {
-      if (USE_HTTP_API) {
-        throw new Error("Moving a location on the map isn't available with the server yet.");
-      }
-      const location = localAdapter.locations.savePosition(position.id, position.lat, position.lng);
-      addAudit("Positioned Location", location.name, "Admin", location.id);
-      return wait(clone(location));
-    },
-
     saveIndoorPosition: async ({ id, buildingId, lat, lng }) => {
       if (USE_HTTP_API) {
         const buildingNumber = Number(buildingId);
@@ -1598,17 +1543,12 @@ export const services: Services = {
         const body = JSON.stringify({
           username: draft.username,
           email: draft.email,
-          // An empty password on edit leaves the stored one alone.
           ...(draft.password ? { password: draft.password } : {}),
-          // A role is only chosen when adding; the edit route is for one's own sign-in details.
-          ...(!draft.id && draft.role ? { role: draft.role } : {}),
-          // Only an administrator has switches, and only when adding; a superadmin never sends any.
-          ...(!draft.id && draft.role !== "superadmin" && draft.permissions ? { permissions: draft.permissions } : {}),
+          ...(draft.role ? { role: draft.role } : {}),
+          // Only an administrator has switches; a superadmin never sends any.
+          ...(draft.role !== "superadmin" && draft.permissions ? { permissions: draft.permissions } : {}),
         });
-        const response = await apiJson<{ admin: AdminAccount }>(
-          draft.id ? `/api/admins/${encodeURIComponent(draft.id)}` : "/api/admins",
-          { method: draft.id ? "PUT" : "POST", body },
-        );
+        const response = await apiJson<{ admin: AdminAccount }>("/api/admins", { method: "POST", body });
         return normalizeAdmin(response.admin);
       }
       return wait(await localAdmins.save(draft));
@@ -1924,155 +1864,14 @@ export const services: Services = {
 
 
     save: async (edit) => {
-
       if (USE_HTTP_API) {
-        // Location coordinates are authoritative in Locations. Keep the
-        // broader map draft endpoint for geometry/network data, but route
-        // point writes through the narrow operation first.
-        if (edit?.selected?.type === "location" && edit.place) {
-          await services.locations.savePosition({ id: edit.selected.id, lat: edit.place[0], lng: edit.place[1] });
-        }
-        if (edit?.movedLocation) {
-          await services.locations.savePosition(edit.movedLocation);
-        }
         await apiJson<unknown>("/api/map/save", {
           method: "POST",
-          body: JSON.stringify(edit ? { ...edit, buildings: edit.buildings?.map(buildingWritePayload), selected: edit.selected?.type === "location" ? undefined : edit.selected, place: edit.selected?.type === "location" ? undefined : edit.place, movedLocation: undefined } : {}),
+          body: JSON.stringify({ buildings: edit?.buildings?.map(buildingWritePayload) }),
         });
         return;
       }
 
-      // ------------------------------------
-      // Selected Location / Node
-      // ------------------------------------
-
-      if (
-        edit?.selected &&
-        edit.place
-      ) {
-
-        const location =
-          locations.find(
-            (item) =>
-              item.id ===
-              edit.selected?.id
-          );
-
-        const node =
-          routeNodes.find(
-            (item) =>
-              item.id ===
-              edit.selected?.id
-          );
-
-
-        if (location) {
-          localAdapter.locations.savePosition(location.id, edit.place[0], edit.place[1]);
-
-        } else if (node) {
-
-          node.lat =
-            edit.place[0];
-
-          node.lng =
-            edit.place[1];
-        }
-      }
-
-
-      // ------------------------------------
-      // Moved Location
-      // ------------------------------------
-
-      if (
-        edit?.movedLocation
-      ) {
-
-        const location =
-          locations.find(
-            (item) =>
-              item.id ===
-              edit.movedLocation?.id
-          );
-
-        if (location) {
-          localAdapter.locations.savePosition(location.id, edit.movedLocation.lat, edit.movedLocation.lng);
-        }
-      }
-
-
-      // ------------------------------------
-      // Moved Node
-      // ------------------------------------
-
-      if (
-        edit?.movedNode
-      ) {
-
-        const node =
-          routeNodes.find(
-            (item) =>
-              item.id ===
-              edit.movedNode?.id
-          );
-
-        if (node) {
-
-          node.lat =
-            edit.movedNode.lat;
-
-          node.lng =
-            edit.movedNode.lng;
-        }
-      }
-
-
-      // ------------------------------------
-      // New Node
-      // ------------------------------------
-
-      if (
-        edit?.newNode
-      ) {
-
-        routeNodes.push({
-
-          id:
-            `node-${Date.now()}`,
-
-          name:
-            edit.newNode.name,
-
-          nodeType:
-            edit.newNode.nodeType,
-
-          associatedPlaceId:
-            edit.newNode
-              .associatedPlaceId ||
-            null,
-
-          lat:
-            edit.newNode.lat,
-
-          lng:
-            edit.newNode.lng,
-        });
-      }
-
-      if (edit?.locations) {
-        edit.locations.forEach((location) => {
-          const index = locations.findIndex((item) => item.id === location.id);
-          if (index >= 0) locations[index] = clone(location);
-          else locations.push(clone(location));
-        });
-      }
-      if (edit?.nodes) {
-        edit.nodes.forEach((node) => {
-          const index = routeNodes.findIndex((item) => item.id === node.id);
-          if (index >= 0) routeNodes[index] = clone(node);
-          else routeNodes.push(clone(node));
-        });
-      }
       if (edit?.buildings) {
         edit.buildings.forEach((building) => {
           const index = buildings.findIndex((item) => item.id === building.id);
@@ -2080,95 +1879,6 @@ export const services: Services = {
           else buildings.push(clone(building));
         });
       }
-      if (edit?.pathways) {
-        edit.pathways.forEach((pathway) => {
-          const index = pathways.findIndex((item) => item.id === pathway.id);
-          if (index >= 0) pathways[index] = clone(pathway);
-          else pathways.push(clone(pathway));
-        });
-      }
-
-
-      // ------------------------------------
-      // Path Points
-      // ------------------------------------
-
-      if (
-        edit?.selected &&
-        edit.pathPoints
-      ) {
-
-        const path =
-          pathways.find(
-            (item) =>
-              item.id ===
-              edit.selected?.id
-          );
-
-        if (path) {
-
-          path.pathPoints =
-            clone(
-              edit.pathPoints
-            );
-        }
-      }
-
-
-      // ------------------------------------
-      // Updated Path
-      // ------------------------------------
-
-      if (
-        edit?.updatedPath
-      ) {
-
-        const path =
-          pathways.find(
-            (item) =>
-              item.id ===
-              edit.updatedPath?.id
-          );
-
-        if (path) {
-
-          path.pathPoints =
-            clone(
-              edit.updatedPath
-                .pathPoints
-            );
-        }
-      }
-
-
-      // ------------------------------------
-      // Area Points
-      // ------------------------------------
-
-      if (
-        edit?.areaPoints &&
-        edit.areaPoints.length >= 3
-      ) {
-
-        buildings.push({
-
-          id:
-            `area-${Date.now()}`,
-
-          name:
-            "Drawn Campus Area",
-
-          code:
-            "AREA-DRAFT",
-
-          points:
-            clone(
-              edit.areaPoints
-            ),
-        });
-      }
-
-
 
       addAudit(
         "Updated Map",

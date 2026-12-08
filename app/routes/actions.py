@@ -21,8 +21,7 @@ from services.place_classification import (
 from services.floor_lookup import floor_label as _floor_label
 from services.floor_lookup import floor_number_from_label as _floor_number_from_label
 from services.floor_lookup import resolve_floor as _resolve_floor
-from services.location_listing import list_location_page
-from services.location_photos import apply_gallery, find_cover, find_photo, list_photos, read_photo_change
+from services.location_photos import apply_gallery, find_photo, list_photos, read_photo_change
 from services.record_deletion import purge_building, purge_location
 
 actions_bp = Blueprint(
@@ -258,32 +257,6 @@ def _validate(data, records, buildings, current_status=None, current_place=None)
     return {"name": name, "code": code, "type": location_type, "type_id": TYPE_IDS.get(location_type), "building_id": building.building_id if building else None, "floor_number": floor_number, "description": data.get("function", data.get("description")), "keywords": data.get("keywords"), "status": status, "building_type_id": place_type_id}, None
 
 
-@actions_bp.route("/locations", methods=["GET"])
-def list_locations():
-    _, error = admin_required()
-    if error: return error
-    try:
-        records, buildings, floors = _all_locations(), _all_buildings(), _all_floors()
-        return jsonify(
-            list_location_page(
-                records,
-                buildings,
-                floors,
-                request.args,
-                _location_dto,
-                lambda building: building.to_location_dto(),
-            )
-        ), 200
-    except ValueError as error:
-        # The detail - which row, which unknown type id - is for whoever fixes
-        # the data, not for the response: it names storage the administrator
-        # cannot act on, and the browser is not the only thing that reads it.
-        logger.warning("Invalid persisted location data: %s", error)
-        return jsonify({"success": False, "message": "Failed to list locations."}), 500
-    except Exception:
-        logger.exception("Failed to list locations")
-        return jsonify({"success": False, "message": "Failed to list locations."}), 500
-
 @actions_bp.route("/locations/<int:location_id>", methods=["PUT"])
 def edit_location(location_id):
 
@@ -382,62 +355,6 @@ def edit_location(location_id):
             "success": False,
             "message": "Failed to update location."
         }), 500
-
-@actions_bp.route("/locations/<int:location_id>/photo", methods=["GET"])
-def view_location_photo(location_id):
-    """Serve the cover image for a Location, Building, or Facility.
-
-    Buildings and Locations are separate tables with independent id sequences,
-    so an explicit ``?type=`` disambiguates which one the id belongs to. With
-    no hint the Location table is searched first, matching how the rest of the
-    directory resolves an ambiguous id.
-
-    The bytes come from the owner's ``is_cover`` gallery row. They used to be
-    mirrored into a photo column on the owner itself; this reads the one copy
-    that is left.
-    """
-
-    _, error = admin_required()
-    if error: return error
-
-    requested_type = request.args.get("type")
-
-    try:
-        record = None
-
-        if requested_type in PLACE_CLASSIFICATIONS:
-            record = Building.query.filter_by(building_id=location_id).first()
-        elif requested_type in INDOOR_TYPES:
-            record = Location.query.filter_by(location_id=location_id).first()
-        else:
-            record = (
-                Location.query.filter_by(location_id=location_id).first()
-                or Building.query.filter_by(building_id=location_id).first()
-            )
-
-        if record is None:
-            return jsonify({
-                "success": False,
-                "message": "Location not found."
-            }), 404
-
-        cover = find_cover(record)
-        if cover is None:
-            return jsonify({
-                "success": False,
-                "message": "Location has no photo."
-            }), 404
-
-        return _photo_response(cover.content, cover.mime_type)
-
-    except Exception:
-        logger.exception("Failed to load location photo")
-
-        return jsonify({
-            "success": False,
-            "message": "Failed to load location photo."
-        }), 500
-
 
 def _gallery_owner(location_id):
     requested_type = request.args.get("type")

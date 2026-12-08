@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  normalizeBackendDashboardAnalytics,
   normalizeBackendDecisionAnalytics,
   normalizeBackendDashboardSummary,
   normalizeBackendUser,
@@ -287,25 +286,6 @@ describe("mock service contracts", () => {
     expect(fetchMock.mock.calls[2]?.[0]).toBe("/api/actions/locations/12?type=Facility");
     vi.unstubAllEnvs();
   });
-
-  it("normalizes legacy analytics location keys to Place identity keys", async () => {
-    const { normalizeBackendDashboardAnalytics } = await import("./api");
-    const row = (locationId: string) => ({ rank: "1", locationId, name: "X", context: "Building", searches: 1, visits: 0 });
-    const result = normalizeBackendDashboardAnalytics({
-      range: "month",
-      current: { activeUsers: 0, searches: 0, visits: 0, arrivalRate: 0 },
-      previous: null,
-      timeline: [],
-      visitsByAccountType: { student: 0, teacher: 0, visitor: 0 },
-      visitsByDestinationType: { Building: 0, Room: 0, Laboratory: 0, Office: 0, Restroom: 0 },
-      registrations: [],
-      topDestinations: [row("Building:1"), row("Facility:12"), row("Room:3")],
-      completeness: [],
-      completenessTotal: 0,
-    });
-    expect(result.topDestinations.map((entry) => entry.locationId)).toEqual(["Place:1", "Place:12", "Room:3"]);
-  });
-
   it("filters locations through the service boundary", async () => {
     const result = await services.locations.list("computer lab");
     expect(result.items).toHaveLength(1);
@@ -352,20 +332,6 @@ describe("mock service contracts", () => {
       }).success,
     ).toBe(false);
   });
-
-  it("persists map geometry edits through the service boundary", async () => {
-    const nodes = await services.map.nodes();
-    const node = nodes[0];
-    const next: [number, number] = [node.lat + 0.0001, node.lng + 0.0001];
-    await services.map.save({
-      selected: { type: "node", id: node.id },
-      place: next,
-    });
-    expect(
-      (await services.map.nodes()).find((item) => item.id === node.id),
-    ).toMatchObject({ lat: next[0], lng: next[1] });
-  });
-
   it("makes a newly saved Building footprint available to a fresh map read", async () => {
     const polygon: [number, number][] = [
       [16.7201, 121.6891],
@@ -396,17 +362,6 @@ describe("mock service contracts", () => {
         status: "Active",
       });
   });
-
-  it("persists a location position through the narrow position seam", async () => {
-    const location = (await services.locations.list()).items[0];
-    const next = { lat: 16.7215, lng: 121.6895 };
-    await services.locations.savePosition({ id: location.id, ...next });
-    expect((await services.locations.list()).items.find((item) => item.id === location.id)).toMatchObject({
-      ...next,
-      positioned: true,
-    });
-  });
-
   it("preserves hierarchical child locations and permanently deletes families", async () => {
     const building = await services.locations.save({
       id: "ticket-01-building", name: "Ticket 01 Building", code: "T01-B", type: "Place", classification: "College",
@@ -493,26 +448,6 @@ describe("mock service contracts", () => {
       floor: "Ground Floor", status: "Active", lat: 16.72, lng: 121.69, positioned: true,
     })).rejects.toThrow();
   });
-
-  it("persists a drawn map area only when it has a valid polygon", async () => {
-    const before = (await services.map.buildings()).length;
-    await services.map.save({
-      areaPoints: [
-        [1, 1],
-        [1, 2],
-      ],
-    });
-    expect((await services.map.buildings()).length).toBe(before);
-    await services.map.save({
-      areaPoints: [
-        [1, 1],
-        [1, 2],
-        [2, 2],
-      ],
-    });
-    expect((await services.map.buildings()).length).toBe(before + 1);
-  });
-
   it("filters logs by actor and date through the service boundary", async () => {
     const result = await services.logs.list(
       "Admin",
@@ -618,9 +553,8 @@ describe("mock service contracts", () => {
   it("associates save and position audits exactly while keeping targets readable", async () => {
     const precise = await services.locations.save({ id: "audit-exact", name: "Exact Hall", code: "EXACT", type: "Place", classification: "Facility", parentId: null, status: "Active", lat: null, lng: null, positioned: false });
     await services.locations.save({ id: "audit-substring", name: "Exact Hall Annex", code: "ANNEX", type: "Place", classification: "Facility", parentId: null, status: "Active", lat: null, lng: null, positioned: false });
-    await services.locations.savePosition({ id: precise.id, lat: 16.72, lng: 121.69 });
     const history = await services.logs.forLocation(precise.id, precise.name);
-    expect(history.items.map((entry) => entry.action)).toEqual(expect.arrayContaining(["Updated Location", "Positioned Location"]));
+    expect(history.items.map((entry) => entry.action)).toEqual(expect.arrayContaining(["Updated Location"]));
     expect(history.items.every((entry) => entry.target === precise.name && entry.targetId === precise.id)).toBe(true);
     expect(history.items.some((entry) => entry.target === "Exact Hall Annex")).toBe(false);
   });
@@ -665,47 +599,6 @@ describe("mock service contracts", () => {
     });
     expect(created).toMatchObject({ lat: null, lng: null, positioned: false });
     await expect(services.locations.save({ ...created, lat: 16.72, lng: null })).rejects.toThrow();
-  });
-
-  it("persists new route nodes, moved locations, and updated path shapes", async () => {
-    const nodeName = `Test Gate ${Date.now()}`;
-    await services.map.save({
-      newNode: {
-        name: nodeName,
-        nodeType: "Access Point",
-        lat: 16.1234,
-        lng: 121.5678,
-      },
-    });
-    const nodes = await services.map.nodes();
-    expect(nodes.some((n) => n.name === nodeName)).toBe(true);
-
-    const locations = await services.map.locations();
-    const targetLoc = locations.find((location) => location.type === "Place" && location.classification === "Facility" && location.parentId === null)!;
-    await services.map.save({
-      movedLocation: {
-        id: targetLoc.id,
-        lat: 16.9999,
-        lng: 121.9999,
-      },
-    });
-    const updatedLocations = await services.map.locations();
-    const locResult = updatedLocations.find((l) => l.id === targetLoc.id);
-    expect(locResult?.lat).toBe(16.9999);
-    expect(locResult?.positioned).toBe(true);
-
-    const pathways = await services.map.pathways();
-    const targetPath = pathways[0];
-    const newPoints: [number, number][] = [[16.1, 121.1], [16.2, 121.2]];
-    await services.map.save({
-      updatedPath: {
-        id: targetPath.id,
-        pathPoints: newPoints,
-      },
-    });
-    const updatedPathways = await services.map.pathways();
-    const pathResult = updatedPathways.find((p) => p.id === targetPath.id);
-    expect(pathResult?.pathPoints).toEqual(newPoints);
   });
 });
 
@@ -1321,59 +1214,16 @@ describe("account type contract", () => {
 });
 
 describe("dashboard analytics", () => {
-  it("generates deterministic fixture analytics that satisfy the backend contract", async () => {
+  it("generates deterministic fixture analytics", async () => {
     const week = await services.dashboard.analytics("week");
     const again = await services.dashboard.analytics("week");
     expect(again).toEqual(week);
-    expect(normalizeBackendDashboardAnalytics({ data: week })).toEqual(week);
     expect(week.timeline).toHaveLength(7);
     expect(week.previous).not.toBeNull();
     expect((await services.dashboard.analytics("month")).timeline).toHaveLength(30);
     const all = await services.dashboard.analytics("all");
     expect(all.timeline).toHaveLength(12);
     expect(all.previous).toBeNull();
-  });
-
-  it("rejects a malformed analytics payload", () => {
-    expect(invalidResponseDetail(() => normalizeBackendDashboardAnalytics({ range: "week" }))).toContain("malformed dashboard analytics");
-  });
-
-  it("requests the selected range from the real backend and unwraps the envelope", async () => {
-    vi.stubEnv("VITE_API_MODE", "real");
-    vi.resetModules();
-    const { services: httpServices } = await import("./api");
-    // The shape app/services/dashboard_analytics.py returns, including the
-    // zeroed Visit figures it reports until an arrival event is recorded.
-    const served = {
-      range: "month",
-      current: { activeUsers: 5, searches: 59, visits: 0, arrivalRate: 0 },
-      previous: { activeUsers: 0, searches: 0, visits: 0, arrivalRate: 0 },
-      timeline: [{ date: "2026-09-11", searches: 3, visits: 0 }],
-      visitsByAccountType: { student: 0, teacher: 0, visitor: 0 },
-      visitsByDestinationType: { Building: 0, Room: 0, Laboratory: 0, Office: 0, Restroom: 0 },
-      registrations: [{ date: "2026-09-11", student: 1, teacher: 0, visitor: 0 }],
-      topDestinations: [{ rank: "1", locationId: "Building:1", name: "Admin Building", context: "Building", searches: 16, visits: 0 }],
-      completeness: [
-        { key: "photo", label: "Photo", complete: 15, total: 76 },
-        { key: "description", label: "Description", complete: 76, total: 76 },
-        { key: "keywords", label: "Search keywords", complete: 34, total: 76 },
-        { key: "mapPin", label: "Map pin", complete: 56, total: 76 },
-      ],
-      completenessTotal: 76,
-    };
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ success: true, data: served }), { status: 200 }),
-    );
-
-    await expect(httpServices.dashboard.analytics("month")).resolves.toEqual({
-      ...served,
-      topDestinations: [{ ...served.topDestinations[0], locationId: "Place:1" }],
-    });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/dashboard/analytics?range=month",
-      expect.objectContaining({ credentials: "include" }),
-    );
-    vi.unstubAllEnvs();
   });
 });
 
@@ -1471,7 +1321,7 @@ describe("real administrators service boundary", () => {
     expect(await admins.auth.me()).not.toHaveProperty("permissions");
   });
 
-  it("sends the switches when adding an administrator, never for a superadmin or an edit", async () => {
+  it("sends the switches when adding an administrator, never for a superadmin", async () => {
     const { services: admins } = await httpServices();
     const granted = { add: true, edit: false, delete: false, changeUserStatus: false };
     const reply = { success: true, admin: { id: "9", username: "plain", email: "p@isu.edu.ph", status: "Active", role: "admin", permissions: granted, isCurrent: false } };
@@ -1480,12 +1330,10 @@ describe("real administrators service boundary", () => {
 
     await expect(admins.admins.save({ ...base, role: "admin", permissions: granted })).resolves.toMatchObject({ permissions: granted });
     await admins.admins.save({ ...base, role: "superadmin", permissions: granted });
-    await admins.admins.save({ ...base, id: "9", permissions: granted });
 
-    const [first, second, third] = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    const [first, second] = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
     expect(first.permissions).toEqual(granted);
     expect(second).not.toHaveProperty("permissions");
-    expect(third).not.toHaveProperty("permissions");
   });
 
   it("saves permissions through their own route and returns the updated account", async () => {
@@ -1509,25 +1357,21 @@ describe("real administrators service boundary", () => {
     expect(admins.admins).not.toHaveProperty("remove");
   });
 
-  it("sends the chosen role when adding an administrator, but never when editing one", async () => {
+  it("sends the chosen role when adding an administrator", async () => {
     const { services: admins } = await httpServices();
     const reply = { success: true, admin: { id: "9", username: "boss", email: "b@isu.edu.ph", status: "Active", role: "superadmin", isCurrent: false } };
     const fetchMock = vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(json(reply, 201))
-      .mockResolvedValueOnce(json(reply))
       .mockResolvedValueOnce(json(reply));
 
     await expect(admins.admins.save({ username: "boss", email: "b@isu.edu.ph", password: "A-long-enough-secret1", role: "superadmin" }))
       .resolves.toMatchObject({ role: "superadmin" });
     await admins.admins.save({ username: "plain", email: "p@isu.edu.ph", password: "A-long-enough-secret1" });
-    await admins.admins.save({ id: "9", username: "boss", email: "b@isu.edu.ph", role: "superadmin" });
 
-    const [first, second, third] = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    const [first, second] = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
     expect(first).toEqual({ username: "boss", email: "b@isu.edu.ph", password: "A-long-enough-secret1", role: "superadmin" });
     expect(second).not.toHaveProperty("role");
-    expect(third).not.toHaveProperty("role");
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST" });
-    expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: "PUT" });
   });
 
   it("changes a role through the role route and returns the updated account", async () => {

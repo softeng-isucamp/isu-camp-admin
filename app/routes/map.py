@@ -10,8 +10,6 @@ from model.floor import Floor
 from model.location import Location
 from model.location import LOCATION_TYPE_NAMES
 from model.record_status import status_label as _status_label
-from model.route_node import RouteNode
-from model.pathway import Pathway
 from services.audit import log_audit
 from services.floor_lookup import floor_label as _floor_label
 from services.geometry import polygon_error as _polygon_error
@@ -42,23 +40,14 @@ def _map_payload():
         })
 
     fields = {}
-    for name in ("buildings", "nodes", "pathways"):
-        if name in data and not isinstance(data[name], list):
-            fields[name] = "Map updates must be a list."
+    if "buildings" in data and not isinstance(data["buildings"], list):
+        fields["buildings"] = "Map updates must be a list."
 
-    if "movedNode" in data and not isinstance(data["movedNode"], dict):
-        fields["movedNode"] = "Moved node updates must be an object."
-
-    for name, label in (
-        ("buildings", "Building"),
-        ("nodes", "Route node"),
-        ("pathways", "Pathway"),
-    ):
-        records = data.get(name, [])
-        if isinstance(records, list):
-            for index, record in enumerate(records):
-                if not isinstance(record, dict):
-                    fields[f"{name}[{index}]"] = f"{label} updates must be objects."
+    records = data.get("buildings", [])
+    if isinstance(records, list):
+        for index, record in enumerate(records):
+            if not isinstance(record, dict):
+                fields[f"buildings[{index}]"] = "Building updates must be objects."
 
     if fields:
         return None, _map_validation_error(fields)
@@ -260,14 +249,6 @@ def _footprint_change(record, building):
     return _change("edit", f"the {name} footprint", apply)
 
 
-def _fields_change(record, fields, permission, what):
-    def apply():
-        for key, value in fields.items():
-            setattr(record, key, value)
-
-    return _change(permission, what, apply)
-
-
 def _map_changes(data):
     """Every write the payload asks for, in the order they are applied.
 
@@ -305,50 +286,6 @@ def _map_changes(data):
             continue
         if record:
             footprints.append(_footprint_change(record, building))
-
-    for node in data.get("nodes", []) or []:
-        try:
-            record = RouteNode.query.get(int(node.get("id")))
-        except (TypeError, ValueError):
-            continue
-        if not record:
-            continue
-        fields = {}
-        if node.get("lat") is not None:
-            fields["latitude"] = node["lat"]
-        if node.get("lng") is not None:
-            fields["longitude"] = node["lng"]
-        if node.get("status"):
-            fields["status"] = "inactive" if str(node["status"]).lower() == "inactive" else "active"
-        if fields:
-            name = getattr(record, "name", None) or f"Route Node {record.node_id}"
-            changes.append(_fields_change(record, fields, "edit", f"Route Node {name}"))
-
-    moved_node = data.get("movedNode")
-    if moved_node and moved_node.get("id") is not None:
-        try:
-            record = RouteNode.query.get(int(moved_node["id"]))
-        except (TypeError, ValueError):
-            record = None
-        if record:
-            fields = {}
-            if moved_node.get("lat") is not None:
-                fields["latitude"] = moved_node["lat"]
-            if moved_node.get("lng") is not None:
-                fields["longitude"] = moved_node["lng"]
-            if fields:
-                name = getattr(record, "name", None) or f"Route Node {record.node_id}"
-                changes.append(_fields_change(record, fields, "edit", f"the position of Route Node {name}"))
-
-    for pathway in data.get("pathways", []) or []:
-        try:
-            record = Pathway.query.get(int(pathway.get("id")))
-        except (TypeError, ValueError):
-            continue
-        if record and pathway.get("status"):
-            status = "closed" if str(pathway["status"]).lower() == "closed" else "active"
-            name = getattr(record, "name", None) or f"Pathway {record.pathway_id}"
-            changes.append(_fields_change(record, {"status": status}, "edit", f"Pathway {name}"))
 
     return changes + footprints, None
 

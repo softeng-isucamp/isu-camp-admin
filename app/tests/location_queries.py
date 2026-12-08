@@ -16,6 +16,8 @@ from sqlalchemy import event
 
 import actions as actions_module
 from actions import actions_bp
+import location as location_module
+from location import location_bp
 from extensions import db
 from model.audit_log import AuditLog  # noqa: F401  registered for create_all
 from model.building import Building
@@ -60,8 +62,10 @@ def client(monkeypatch):
     app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite://"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     app.register_blueprint(actions_bp)
+    app.register_blueprint(location_bp)
     db.init_app(app)
     monkeypatch.setattr(actions_module, "admin_required", lambda: (object(), None))
+    monkeypatch.setattr(location_module, "admin_required", lambda: (object(), None))
     # public.audit_log.id is a Postgres identity column, which SQLite will not
     # fill in. Audit writes are covered elsewhere; these tests are about reads.
     monkeypatch.setattr(actions_module, "log_audit", lambda *args: None)
@@ -244,24 +248,12 @@ def test_locations_list_reports_photos_without_selecting_them(client):
     http, log, _ = client
     log.clear()
 
-    response = http.get("/api/actions/locations?pageSize=100")
+    response = http.get("/api/locations?pageSize=100")
 
     assert response.status_code == 200, response.get_json()
     items = response.get_json()["items"]
     assert items and all(item["hasPhoto"] for item in items)
     assert log.selecting_photo_bytes() == []
-
-
-def test_the_cover_is_still_served_on_demand(client):
-    http, log, _ = client
-    log.clear()
-
-    response = http.get("/api/actions/locations/1/photo?type=Building")
-
-    assert response.status_code == 200
-    assert response.data == PNG_BYTES
-    # Fetched here, and only here: one statement, for one row.
-    assert len(log.selecting_photo_bytes()) == 1
 
 
 def test_a_gallery_save_picks_a_cover_without_moving_any_image(client):
@@ -473,7 +465,7 @@ def test_every_indoor_type_persists_inactive_and_back_to_active(client, name, ty
         assert db.session.get(Location, location_id).status == "inactive"
 
     # A fresh read, not the mutation's own projection.
-    reread = http.get("/api/actions/locations?pageSize=100").get_json()
+    reread = http.get("/api/locations?pageSize=100").get_json()
     assert next(item for item in reread["items"] if item["id"] == str(location_id))["status"] == "Inactive"
 
     revived = _retire(http, name, location_id, "Active")
@@ -501,8 +493,8 @@ def test_directory_status_filter_reflects_the_saved_indoor_status(client):
     _seed_indoor_types(app)
     _retire(http, "Laboratory", 102, "Inactive")
 
-    inactive = http.get("/api/actions/locations?status=Inactive&pageSize=100").get_json()
-    active = http.get("/api/actions/locations?status=Active&pageSize=100").get_json()
+    inactive = http.get("/api/locations?status=Inactive&pageSize=100").get_json()
+    active = http.get("/api/locations?status=Active&pageSize=100").get_json()
 
     assert [item["id"] for item in inactive["items"]] == ["102"]
     assert "102" not in {item["id"] for item in active["items"]}

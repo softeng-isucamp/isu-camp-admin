@@ -591,27 +591,6 @@ def test_saving_a_footprint_is_refused_without_edit(app):
     assert footprint_of(app) == before
 
 
-def test_one_refused_change_refuses_the_whole_save(app):
-    """A save is one operation: the allowed half of a payload must not land."""
-
-    add_building(app)
-    with app.app_context():
-        db.session.add(RouteNode(node_id=5, latitude=16.72, longitude=121.69, name="North Gate", node_type="intersection", status="active"))
-        db.session.commit()
-    add_admin(app, without("edit"))
-
-    response = signed_in(app).post("/api/map/save", json={
-        "nodes": [{"id": "5", "lat": 16.73, "lng": 121.70}],
-        "buildings": [{"id": "1", "points": FOOTPRINT}],
-    })
-
-    assert response.status_code == 403
-    with app.app_context():
-        node = db.session.get(RouteNode, 5)
-        assert (node.latitude, node.longitude) == (16.72, 121.69)
-    assert footprint_of(app) != FOOTPRINT
-
-
 def test_a_save_that_asks_for_nothing_needs_nothing(app):
     """An empty draft changes no record, so there is nothing to refuse."""
 
@@ -626,7 +605,7 @@ def test_a_save_naming_records_that_do_not_exist_asks_for_nothing(app):
     add_admin(app, dict(ALL_OFF))
 
     response = signed_in(app).post("/api/map/save", json={
-        "nodes": [{"id": "404", "lat": 16.73, "lng": 121.70}],
+        "buildings": [{"id": "404", "points": FOOTPRINT}],
     })
 
     assert response.status_code == 200
@@ -793,7 +772,7 @@ def test_the_other_three_permissions_do_not_reach_app_users(app):
 # ==========================================
 
 READS = {
-    "the locations list": "/api/actions/locations",
+    "the locations list": "/api/locations",
     "the map buildings": "/api/map/buildings",
     "the route nodes": "/api/route-nodes",
     "the pathways": "/api/pathways",
