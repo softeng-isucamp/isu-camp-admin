@@ -62,7 +62,7 @@ import { parseAccountType } from "../lib/accountType";
 import { readPermissions } from "../lib/permissions";
 import { createMockAuditLogs } from "./fixtures/mockAuditLogs";
 import { createMockUsers } from "./fixtures/mockUsers";
-import { generateDashboardAnalytics } from "./fixtures/dashboardAnalytics";
+import { fixtureFirstAnalyticsYear, generateDashboardAnalytics } from "./fixtures/dashboardAnalytics";
 import { generateDecisionAnalytics } from "./fixtures/decisionAnalytics";
 import { backendLocationType, indoorLocationTypes, isPlace, isUnclassifiedPlace, classificationFromBackend, isPlaceClassification, LocationPolicyError, locationPolicy, normalizeLocationKey, placeFieldsFromBackendType, type BackendLocationType } from "../lib/locationPolicy";
 
@@ -1234,7 +1234,7 @@ export const services: Services = {
     analytics: async (range = "week") => {
       // Only the fixture serves these; the dashboard never asks the real backend.
       if (USE_HTTP_API) throw new Error("Dashboard analytics are only available in fixture mode.");
-      return wait(generateDashboardAnalytics(range, locations, Date.now(), localAdapter.buildings.list()));
+      return wait(generateDashboardAnalytics(range, locations));
     },
 
     decisionAnalytics: async (range = "week") => {
@@ -1244,7 +1244,7 @@ export const services: Services = {
       }
       return wait({
         ...generateDecisionAnalytics(range, locations),
-        firstAnalyticsYear: Number(generateDashboardAnalytics("all", locations, Date.now(), localAdapter.buildings.list()).timeline[0]?.date.slice(0, 4)),
+        firstAnalyticsYear: fixtureFirstAnalyticsYear(),
       });
     },
 
@@ -1254,7 +1254,7 @@ export const services: Services = {
         return normalizeBackendDashboardSummary(raw);
       }
       return wait({
-        firstAnalyticsYear: Number(generateDashboardAnalytics("all", locations, Date.now(), localAdapter.buildings.list()).timeline[0]?.date.slice(0, 4)),
+        firstAnalyticsYear: fixtureFirstAnalyticsYear(),
         buildings: 142,
 
         buildingChange: range.startsWith("year-") ? null : 2,
