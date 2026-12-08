@@ -11,17 +11,24 @@ from model.building import (
     Building,
 )
 from model.floor import Floor
-from model.location import LOCATION_TYPE_IDS, LOCATION_TYPE_NAMES, Location
+from model.location import LOCATION_TYPE_IDS, Location
 from model.record_status import normalized_status as _normalized_status
 from services.audit import log_audit
 from services.place_classification import (
     reclassification_error as _reclassification_error,
     resolve_place_type as _resolve_place_type,
 )
-from services.floor_lookup import floor_label as _floor_label
 from services.floor_lookup import floor_number_from_label as _floor_number_from_label
 from services.floor_lookup import resolve_floor as _resolve_floor
-from services.location_photos import apply_gallery, find_photo, list_photos, read_photo_change
+from services.location_validation import (
+    CREATABLE_TYPES,
+    INDOOR_TYPES,
+    location_dto as _location_dto,
+    photo_change as _photo_change,
+    request_payload as _request_payload,
+    validation_error as _validation_error,
+)
+from services.location_photos import apply_gallery, find_photo, list_photos
 from services.record_deletion import purge_building, purge_location
 
 actions_bp = Blueprint(
@@ -31,8 +38,6 @@ actions_bp = Blueprint(
 )
 
 TYPE_IDS = LOCATION_TYPE_IDS
-INDOOR_TYPES = {"Room", "Office", "Laboratory", "Restroom"}
-CREATABLE_TYPES = set(TYPE_IDS) | PLACE_CLASSIFICATIONS
 PHOTO_MIME_TYPES = {"image/png", "image/jpeg", "image/webp"}
 logger = logging.getLogger(__name__)
 
@@ -103,42 +108,6 @@ def _edit_target(location_id, requested_type):
     return location, building
 
 
-def _location_floor(record, floors):
-    if record.floor_id is None:
-        return None
-    floor = next((item for item in floors if item.floor_id == record.floor_id), None)
-    if floor is None or floor.building_id != record.building_id:
-        raise ValueError(f"Location {record.location_id} references an invalid Floor relationship.")
-    return floor
-
-
-def _location_dto(record, buildings, floors):
-    if record.type_id not in LOCATION_TYPE_NAMES:
-        raise ValueError(
-            f"Location {record.location_id} references an unknown location type."
-        )
-    by_id = {item.building_id: item for item in buildings}
-    building = by_id.get(record.building_id)
-    floor = _location_floor(record, floors)
-    return record.to_location_dto(building=building.building_name if building else None, floor=_floor_label(floor) if floor else None)
-
-
-def _request_payload():
-    return (request.get_json(silent=True) or {}) if request.is_json else request.form.to_dict()
-
-
-def _photo_change():
-    """The gallery edit this request asks for, or a 400 to return as-is.
-
-    Both upload fields land in the owner's gallery now, so there is one reader
-    for them instead of a photo column written beside it.
-    """
-    change, cover_last_upload, error = read_photo_change(request)
-    if error is not None:
-        return None, False, _validation_error({"photo": error})
-    return change, cover_last_upload, None
-
-
 # Magic numbers for the three formats the uploader accepts.
 PHOTO_MAGIC_NUMBERS = (
     (bytes.fromhex("89504e470d0a1a0a"), "image/png"),
@@ -170,10 +139,6 @@ def _photo_response(content, mime_type):
     # rather than letting a stale image stick in the browser cache.
     response.headers["Cache-Control"] = "no-cache, private"
     return response
-
-
-def _validation_error(fields=None, relationships=None):
-    return jsonify({"success": False, "message": "Location validation failed.", "fields": fields or {}, "relationships": relationships or {}}), 400
 
 
 def _has_indoor_locations(place, records):

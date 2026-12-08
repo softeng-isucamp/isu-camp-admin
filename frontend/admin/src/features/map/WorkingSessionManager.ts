@@ -303,24 +303,6 @@ export class WorkingSessionManager {
 // Operation Creation Helpers
 // -----------------------------------------------------------------------------
 
-export function createEntityOperation(
-  domain: SpatialDomain,
-  entityId: string,
-  entityRecord: Record<string, unknown>,
-  description?: string
-): WorkingOperation {
-  return {
-    id: generateOperationId("create"),
-    type: "create_entity",
-    domain,
-    entityId,
-    before: null,
-    after: entityRecord,
-    description: description ?? `Create ${domain} entity ${entityId}`,
-    timestamp: Date.now(),
-  };
-}
-
 export function updateGeometryOperation(
   domain: SpatialDomain,
   entityId: string,
@@ -359,38 +341,3 @@ export function updatePropertiesOperation(
   };
 }
 
-export function retireEntityOperation(
-  domain: SpatialDomain,
-  entityId: string,
-  currentRecord: Record<string, unknown>,
-  description?: string
-): WorkingOperation {
-  return {
-    id: generateOperationId("retire"),
-    type: "retire_entity",
-    domain,
-    entityId,
-    before: currentRecord,
-    after: { ...currentRecord, status: "retired" },
-    description: description ?? `Retire entity ${entityId}`,
-    timestamp: Date.now(),
-  };
-}
-
-export function restoreEntityOperation(
-  domain: SpatialDomain,
-  entityId: string,
-  retiredRecord: Record<string, unknown>,
-  description?: string
-): WorkingOperation {
-  return {
-    id: generateOperationId("restore"),
-    type: "restore_entity",
-    domain,
-    entityId,
-    before: retiredRecord,
-    after: { ...retiredRecord, status: "active" },
-    description: description ?? `Restore entity ${entityId}`,
-    timestamp: Date.now(),
-  };
-}

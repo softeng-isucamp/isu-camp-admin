@@ -1,13 +1,21 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   WorkingSessionManager,
-  createEntityOperation,
   updateGeometryOperation,
   updatePropertiesOperation,
-  retireEntityOperation,
-  restoreEntityOperation,
 } from "./WorkingSessionManager";
-import type { ActiveToolDraft } from "./types";
+import type { ActiveToolDraft, WorkingOperation } from "./types";
+
+const createEntityOperation = (domain: WorkingOperation["domain"], entityId: string, after: Record<string, unknown>): WorkingOperation => ({
+  id: `create-${entityId}`,
+  type: "create_entity",
+  domain,
+  entityId,
+  before: null,
+  after,
+  description: `Create ${domain} entity ${entityId}`,
+  timestamp: Date.now(),
+});
 
 describe("WorkingSessionManager", () => {
   let manager: WorkingSessionManager;
@@ -66,15 +74,6 @@ describe("WorkingSessionManager", () => {
   });
 
   describe("Operation Types & Helper Factories", () => {
-    it("creates create_entity operation via factory", () => {
-      const op = createEntityOperation("Locations", "bld-1", { name: "Science Hall", code: "SCI" });
-      expect(op.type).toBe("create_entity");
-      expect(op.domain).toBe("Locations");
-      expect(op.entityId).toBe("bld-1");
-      expect(op.before).toBeNull();
-      expect(op.after).toEqual({ name: "Science Hall", code: "SCI" });
-    });
-
     it("creates update_geometry operation via factory", () => {
       const op = updateGeometryOperation(
         "Locations",
@@ -99,20 +98,6 @@ describe("WorkingSessionManager", () => {
       expect(op.domain).toBe("Walking Network");
       expect(op.before).toEqual({ surfaceType: "concrete" });
       expect(op.after).toEqual({ surfaceType: "asphalt" });
-    });
-
-    it("creates retire_entity and restore_entity operations via factories", () => {
-      const currentRec = { id: "feat-1", name: "Old Walkway", status: "active" };
-      const retireOp = retireEntityOperation("Locations", "feat-1", currentRec);
-      expect(retireOp.type).toBe("retire_entity");
-      expect(retireOp.before).toEqual(currentRec);
-      expect(retireOp.after).toEqual({ ...currentRec, status: "retired" });
-
-      const retiredRec = { id: "feat-1", name: "Old Walkway", status: "retired" };
-      const restoreOp = restoreEntityOperation("Locations", "feat-1", retiredRec);
-      expect(restoreOp.type).toBe("restore_entity");
-      expect(restoreOp.before).toEqual(retiredRec);
-      expect(restoreOp.after).toEqual({ ...retiredRec, status: "active" });
     });
   });
 
