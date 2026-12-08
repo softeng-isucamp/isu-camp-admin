@@ -697,12 +697,6 @@ main {
   background: #005931;
   color: #fff;
 }
-.map-building {
-  position: absolute;
-  background: #94cdb1;
-  border: 2px solid #278b70;
-  transform: rotate(-8deg);
-}
 
 .polygon-vertex-handle,
 .polygon-split-handle {
@@ -3291,27 +3285,8 @@ td small {
 .analytics {
   margin-top: 16px;
 }
-.analytics-section {
-  margin: 8px 4px 16px;
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 1.6px;
-  text-transform: uppercase;
-  color: #087044;
-}
 .analytics section + section {
   margin-top: 32px;
-}
-.analytics-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
-}
-.analytics-grid .analytics-wide {
-  grid-column: 1 / -1;
-}
-.analytics-body {
-  margin-top: 16px;
 }
 .analytics-unavailable {
   margin-top: 24px;
@@ -3327,153 +3302,10 @@ td small {
   cursor: default;
   opacity: 0.6;
 }
-.analytics-kpis {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-.analytics-kpi {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 16px 18px;
-  border-radius: 16px;
-  background: #f4f7f5;
-}
-.analytics-kpi > span {
-  font-size: 13px;
-  font-weight: 700;
-  color: #4c5751;
-}
-.analytics-kpi strong {
-  font-size: 34px;
-  line-height: 1.15;
-}
-.analytics-kpi small {
-  font-size: 11px;
-  color: #64716a;
-}
-.analytics-kpi em {
-  margin-top: 8px;
-  font-style: normal;
-  font-size: 12px;
-  font-weight: 800;
-  color: #64716a;
-}
-.analytics-kpi em.up {
-  color: #087044;
-}
-.analytics-kpi em.down {
-  color: var(--danger);
-}
-.analytics-kpi em i {
-  font-style: normal;
-  font-weight: 500;
-  color: #87938d;
-}
-.analytics-donut {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 24px;
-}
-.analytics-donut-chart {
-  position: relative;
-  flex: 0 0 200px;
-}
-.analytics-donut-total {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-.analytics-donut-total strong {
-  font-size: 24px;
-}
-.analytics-donut-total small {
-  font-size: 11px;
-  color: #64716a;
-}
-.analytics-donut .account-type-legend {
-  flex: 1 1 180px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.analytics-legend-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 6px;
-  font-size: 14px;
-}
-.analytics-legend-row i {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  flex: none;
-}
-.analytics-legend-row b {
-  margin-left: auto;
-}
-.analytics-legend-row small {
-  min-width: 36px;
-  text-align: right;
-  color: #64716a;
-  font-size: 13px;
-}
 .completeness {
   display: flex;
   align-items: center;
   gap: 40px;
-}
-.completeness-ring {
-  flex: none;
-}
-.completeness-bars {
-  flex: 1;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-}
-.completeness-bars a {
-  display: grid;
-  grid-template-columns: 120px 1fr 44px 80px;
-  gap: 12px;
-  align-items: center;
-  padding: 8px 10px;
-  border-radius: 10px;
-  color: inherit;
-  text-decoration: none;
-  font-size: 14px;
-}
-.completeness-bars a:hover {
-  background: #f3f6f4;
-}
-.completeness-bars b {
-  text-align: right;
-}
-.completeness-bars small {
-  text-align: right;
-  color: #64716a;
-  font-size: 12px;
-}
-.completeness-track {
-  height: 10px;
-  border-radius: 5px;
-  background: #eef2f0;
-  overflow: hidden;
-}
-.completeness-track i {
-  display: block;
-  height: 100%;
-  border-radius: 5px;
-  background: #2a78d6;
 }
 /* Decision analytics (Analytics tab) */
 .decision-group + .decision-group {
@@ -3698,18 +3530,6 @@ td small {
 .analytics-page .hero select {
   align-self: center;
 }
-button.analytics-legend-row {
-  width: 100%;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-button.analytics-legend-row:hover {
-  background: #f3f6f4;
-}
 /* Quietest-hours heatmap */
 @media (max-width: 900px) {
   .graph-panel {
@@ -3718,14 +3538,6 @@ button.analytics-legend-row:hover {
   .graph:not(.graph-wide) + .graph:not(.graph-wide) {
     border-left: 0;
     border-top: 1px solid var(--border);
-  }
-}
-@media (max-width: 1100px) {
-  .analytics-grid {
-    grid-template-columns: 1fr;
-  }
-  .analytics-kpis {
-    grid-template-columns: 1fr;
   }
 }
 .recovery-modal h2:focus {

@@ -1,4 +1,4 @@
-import type { AutomaticRun, BackupSchedule, SystemBackup } from '../../services/profile';
+import type { BackupSchedule, SystemBackup } from '../../services/profile';
 
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 /** The server marks archives taken by its own schedule with this `createdBy`. */

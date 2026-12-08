@@ -11,12 +11,11 @@ import metricOffices from "../../assets/figma/dashboard/metric-offices.svg";
 import { DashboardMapPreview } from "./DashboardMapPreview";
 import { AccountTypeSplit } from "./AccountTypeSplit";
 import { RangeSelect, rangeLabel } from "./RangeSelect";
-import { dashboardAnalyticsQueryKey } from "./analytics/AnalyticsTab";
-import { usePermissions } from "../auth/usePermissions";
+
+const dashboardAnalyticsQueryKey = (range: DashboardRange) => ["dashboard-analytics", range] as const;
 
 export function Dashboard() {
   const navigate = useNavigate();
-  const { can } = usePermissions();
   const [range, setRange] = useState<DashboardRange>("week");
   const { data, error, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["dashboard", range],

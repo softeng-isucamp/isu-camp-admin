@@ -15,9 +15,7 @@ import type {
   LocationDraft,
   LocationPhotoDraft,
   LocationPosition,
-  LocationType,
   MapSavePayload,
-  PlaceClassification,
   Page,
   Pathway,
   RouteNode,
@@ -66,9 +64,7 @@ import { createMockAuditLogs } from "./fixtures/mockAuditLogs";
 import { createMockUsers } from "./fixtures/mockUsers";
 import { generateDashboardAnalytics } from "./fixtures/dashboardAnalytics";
 import { generateDecisionAnalytics } from "./fixtures/decisionAnalytics";
-import { backendLocationType, indoorLocationTypes, isLocationContainer, isPlace, isUnclassifiedPlace, classificationFromBackend, isPlaceClassification, LocationPolicyError, locationPolicy, normalizeLocationKey, placeFieldsFromBackendType, type BackendLocationType } from "../lib/locationPolicy";
-import type { Building as NetworkBuilding, BuildingWriteRequest, MapDraftSaveRequest, NetworkSnapshot, Pathway as NetworkPathway, PathwayWriteRequest, RouteNode as NetworkRouteNode, RouteNodeWriteRequest } from "./network";
-import { createCanonicalNetworkStore, normalizeBuilding, normalizePathway, normalizeRouteNode, validatePathway } from "./network";
+import { backendLocationType, indoorLocationTypes, isPlace, isUnclassifiedPlace, classificationFromBackend, isPlaceClassification, LocationPolicyError, locationPolicy, normalizeLocationKey, placeFieldsFromBackendType, type BackendLocationType } from "../lib/locationPolicy";
 
 
 
@@ -539,25 +535,9 @@ const serializeRouteNode = (node: Omit<RouteNode, "id">, status = node.status?.t
     status,
   };
 };
-/** Path Points are replaced in one request that commits or rolls back whole, so a refusal leaves the pathway as it was. */
-const actionablePathPointError = (pathwayId: string, cause: unknown) => {
-  if (cause instanceof RequestError && (cause.kind === "session" || cause.kind === "outcome_unknown" || cause.kind === "invalid_response")) return cause;
-  return new RequestError(cause instanceof RequestError ? cause.kind : "server", {
-    message: "The pathway's points couldn't be saved, and the pathway was left as it was. Check the points and try again.",
-    detail: `Could not persist Path Points for Pathway ${pathwayId}: ${cause instanceof Error ? cause.message : String(cause)}`,
-    cause,
-  });
-};
-
 /** The record has no server id, so it was never saved; the id stays in `detail` for developers. */
 const unsavedRecordError = (record: string, id: string) =>
   new RequestError("not_found", { message: `This ${record} hasn't been saved to the server yet. Reload the map and try again.`, detail: `${record} "${id}" has no database ID.` });
-const canonicalNetwork = createCanonicalNetworkStore(
-  generatedMapFixture
-    ? { buildings: generatedMapFixture.buildings, nodes: generatedMapFixture.nodes, pathways: generatedMapFixture.pathways, locationBuildings: generatedMapFixture.locations.filter((location: Location) => isLocationContainer(location)) }
-    : { buildings, nodes: routeNodes, pathways, locationBuildings: locations.filter((location) => isLocationContainer(location)).map((location) => ({ id: location.id, name: location.name })) },
-  !USE_HTTP_API && typeof sessionStorage !== "undefined" ? sessionStorage : null,
-);
 
 /**
  * A rejected fetch means nothing was confirmed: a read simply failed, but a write may or may not have been
@@ -1785,18 +1765,9 @@ export const services: Services = {
       const { building: removed, locationIds } = localAdapter.buildings.remove(id);
       const removedIds = new Set([id, ...locationIds]);
       // purge_building keeps each waypoint and only nulls its reference (SET NULL), so route nodes stay on the map
-      // but no longer name the deleted Building or its Locations, in the legacy list and the canonical network alike.
+      // but no longer name the deleted Building or its Locations.
       new Set([...mapNodes, ...routeNodes]).forEach((node) => {
         if (node.associatedPlaceId && removedIds.has(node.associatedPlaceId)) node.associatedPlaceId = null;
-      });
-      const network = canonicalNetwork.snapshot();
-      canonicalNetwork.save({
-        ...network,
-        buildings: network.buildings.filter((building) => building.id !== id),
-        routeNodes: network.routeNodes.map((node) => {
-          const buildingId = (node as { buildingId?: string | null }).buildingId;
-          return buildingId && removedIds.has(buildingId) ? ({ ...node, type: "access_point", buildingId: null } as typeof node) : node;
-        }),
       });
       if (removed) addAudit("Removed Building", removed.name, "Admin", removed.id);
       return wait(undefined);
@@ -2197,52 +2168,6 @@ export const services: Services = {
         });
       }
 
-      // Keep the legacy-shaped Map Editor payload and the canonical Walking
-      // Network store in sync so a draft saved by Map Editor is immediately
-      // visible through the shared network seam.
-      const canonical = canonicalNetwork.snapshot();
-      const mergeById = <T extends { id: string }>(original: T[], changed: T[]) => {
-        const changes = new Map(changed.map((item) => [item.id, item]));
-        return original
-          .map((item) => changes.get(item.id) ?? item)
-          .concat(changed.filter((item) => !original.some((candidate) => candidate.id === item.id)));
-      };
-      const changedNodes = (edit?.nodes ?? []).map(normalizeRouteNode);
-      const toCanonicalPathway = (pathway: Pathway): NetworkPathway => {
-        const normalized = normalizePathway(pathway);
-        return { ...normalized, type: normalized.type ?? "Walkway", direction: normalized.direction ?? "two_way", allowedModes: normalized.allowedModes?.length ? normalized.allowedModes : ["walking"] };
-      };
-      const changedPathways: NetworkPathway[] = (edit?.pathways ?? []).map(toCanonicalPathway);
-      const changedBuildings = (edit?.buildings ?? []).map((building) => normalizeBuilding(building));
-      if (edit?.movedNode) {
-        const node = routeNodes.find((candidate) => candidate.id === edit.movedNode?.id);
-        if (node) changedNodes.push(normalizeRouteNode(node));
-      }
-      if (edit?.selected?.type === "node" && edit.place) {
-        const node = routeNodes.find((candidate) => candidate.id === edit.selected?.id);
-        if (node) changedNodes.push(normalizeRouteNode(node));
-      }
-      if (edit?.updatedPath) {
-        const pathway = pathways.find((candidate) => candidate.id === edit.updatedPath?.id);
-        if (pathway) changedPathways.push(toCanonicalPathway(pathway));
-      }
-      if (edit?.selected?.type === "pathway" && edit.pathPoints) {
-        const pathway = pathways.find((candidate) => candidate.id === edit.selected?.id);
-        if (pathway) changedPathways.push(toCanonicalPathway(pathway));
-      }
-      if (changedNodes.length || changedPathways.length || changedBuildings.length) {
-        canonicalNetwork.save({
-          ...canonical,
-          routeNodes: mergeById(canonical.routeNodes, changedNodes),
-          pathways: mergeById(canonical.pathways, changedPathways).map((pathway) => ({
-            ...pathway,
-            type: pathway.type ?? "Walkway",
-            direction: pathway.direction ?? "two_way",
-            allowedModes: pathway.allowedModes?.length ? pathway.allowedModes : ["walking"],
-          })),
-          buildings: mergeById(canonical.buildings, changedBuildings),
-        });
-      }
 
 
       addAudit(
