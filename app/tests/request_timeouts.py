@@ -22,6 +22,12 @@ def test_postgres_connections_time_out_and_detect_dead_links():
     assert options["tcp_user_timeout"] > 0
 
 
+def test_postgres_pool_replaces_connections_the_server_closed():
+    # A restart of the database (or of the server it runs on) closes every
+    # pooled connection; the next request must not be the one that finds out.
+    assert engine_options("postgresql+psycopg2://u:p@kumpas-postgres:5432/kumpas")["pool_pre_ping"] is True
+
+
 def test_sqlite_gets_no_postgres_only_arguments():
     assert engine_options("sqlite://") == {}
 
