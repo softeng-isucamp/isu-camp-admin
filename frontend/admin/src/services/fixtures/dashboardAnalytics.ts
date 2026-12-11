@@ -1,19 +1,9 @@
 import { locationIdentityKey, placeClassificationOf } from "../../lib/locationPolicy";
-import type {
-  AnalyticsDestination,
-  AnalyticsTotals,
-  Building,
-  CompletenessCheck,
-  DashboardAnalytics,
-  DashboardRange,
-  DestinationType,
-  Location,
-  UserAccountType,
-} from "../../types";
+import type { AnalyticsDestination, DashboardAnalytics, DashboardRange, DestinationType, Location, UserAccountType } from "../../types";
 import { mulberry32 } from "./prng";
 
 /**
- * Deterministic fixture for `GET /api/dashboard/analytics`.
+ * Deterministic fixture for the dashboard's Top destinations, which only the local adapter serves.
  *
  * Every number derives from a seeded PRNG keyed by the absolute Manila calendar day, so
  * every teammate sees identical values on a given day. Real destination names come from
@@ -30,8 +20,6 @@ const MANILA_OFFSET_MS = 8 * 3_600_000;
 
 const WEEKDAY_FACTOR = [1.0, 1.05, 1.0, 0.95, 0.85, 0.18, 0.08]; // Mon..Sun
 const HOUR_PEAKS: Array<[center: number, weight: number]> = [[7.5, 0.2], [10.5, 0.28], [13, 0.27], [16, 0.25]];
-const ACCOUNT_SHARE = { teacher: 0.08, visitor: 0.12 }; // students take the remainder
-const SIGNED_IN_SHARE = 0.78;
 const INDOOR_TYPES: DestinationType[] = ["Room", "Laboratory", "Office", "Restroom"];
 const INDOOR_TYPE_SHARE: Record<string, number> = { Room: 0.4, Laboratory: 0.25, Office: 0.2, Restroom: 0.15 };
 const INDOOR_TRAFFIC_SHARE = 0.35;
@@ -54,15 +42,8 @@ type Destination = {
 
 type Day = {
   date: string;
-  weekday: number;
-  activeUsers: number[];
-  hourly: number[]; // searches by hour 0..23
-  searches: number;
-  visits: number;
-  visitsByAccount: Record<UserAccountType, number>;
   destSearches: number[];
   destVisits: number[];
-  registrations: Record<UserAccountType, number>;
 };
 
 type Model = { days: Day[]; destinations: Destination[] };
@@ -156,107 +137,33 @@ const buildModel = (locations: Location[], todayNumber: number): Model => {
   const registeredInWindow = regCounts.reduce((sum, entry) => sum + entry.student + entry.teacher + entry.visitor, 0);
   let users = TARGET_USERS - registeredInWindow;
 
+  // Each day reseeds its generator, so a day's numbers depend only on its date and user count.
   const days: Day[] = registrations.map(({ dayNumber }, index) => {
     const reg = regCounts[index];
     users += reg.student + reg.teacher + reg.visitor;
-    const weekday = weekdayOf(dayNumber);
     const rand = seededRandom(dayNumber, 2);
-    const dayTotal = (users / 100) * 40 * WEEKDAY_FACTOR[weekday] * (0.85 + 0.3 * rand());
-    const hourly: number[] = Array(24).fill(0);
-    for (let hour = FIRST_HOUR; hour <= LAST_HOUR; hour += 1) hourly[hour] = Math.round(dayTotal * hourShares[hour] * (0.82 + 0.36 * rand()));
-    const searches = hourly.reduce((sum, value) => sum + value, 0);
-
+    const dayTotal = (users / 100) * 40 * WEEKDAY_FACTOR[weekdayOf(dayNumber)] * (0.85 + 0.3 * rand());
+    let searches = 0;
+    for (let hour = FIRST_HOUR; hour <= LAST_HOUR; hour += 1) searches += Math.round(dayTotal * hourShares[hour] * (0.82 + 0.36 * rand()));
     const destSearches = allocate(searches, destinations.map((destination) => destination.weight * (0.7 + 0.6 * rand())));
     const destVisits = destSearches.map((count, i) => Math.min(count, Math.round(count * destinations[i].arrival * (0.95 + 0.1 * rand()))));
-    const visits = destVisits.reduce((sum, value) => sum + value, 0);
-
-    const teacher = Math.round(visits * ACCOUNT_SHARE.teacher * (0.85 + 0.3 * rand()));
-    const visitor = Math.round(visits * ACCOUNT_SHARE.visitor * (0.85 + 0.3 * rand()));
-    const student = Math.max(0, visits - teacher - visitor);
-
-    // Stable user IDs let period totals count distinct signed-in users with a Search.
-    const activeUsers = new Set<number>();
-    for (let search = 0; search < searches; search += 1) {
-      if (rand() < SIGNED_IN_SHARE) activeUsers.add(Math.floor(rand() * users));
-    }
-
-    return {
-      date: dayToDate(dayNumber),
-      weekday,
-      activeUsers: [...activeUsers],
-      hourly,
-      searches,
-      visits,
-      visitsByAccount: { student, teacher, visitor },
-      destSearches,
-      destVisits,
-      registrations: reg,
-    };
+    return { date: dayToDate(dayNumber), destSearches, destVisits };
   });
   return { days, destinations };
 };
 
-const totalsOf = (days: Day[]): AnalyticsTotals => {
-  const searches = days.reduce((sum, day) => sum + day.searches, 0);
-  const visits = days.reduce((sum, day) => sum + day.visits, 0);
-  const activeUsers = new Set(days.flatMap((day) => day.activeUsers)).size;
-  return { activeUsers, searches, visits, arrivalRate: searches ? visits / searches : 0 };
-};
+/** The first year with fixture activity, for the range selector. */
+export const fixtureFirstAnalyticsYear = (now = Date.now()) => Number(dayToDate(manilaDayNumber(now) - HISTORY_DAYS + 1).slice(0, 4));
 
-/** Daily buckets for week/month, 7-day buckets (ending today) for all time. */
-const bucketize = <T>(days: Day[], size: number, build: (bucket: Day[]) => T): T[] => {
-  const buckets: T[] = [];
-  for (let start = 0; start < days.length; start += size) buckets.push(build(days.slice(start, start + size)));
-  return buckets;
-};
-
-const buildCompleteness = (locations: Location[], buildings: Building[]): { checks: CompletenessCheck[]; total: number } => {
-  const scope = locations.filter(
-    (location) =>
-      location.status === "Active" &&
-      ["Place", ...INDOOR_TYPES].includes(location.type),
-  );
-  const footprints = new Map(buildings.map((building) => [building.id, building.points]));
-  const counts = { photo: 0, description: 0, keywords: 0, mapPin: 0 };
-  for (const location of scope) {
-    if (location.hasPhoto || location.photo) counts.photo += 1;
-    if (location.function?.trim()) counts.description += 1;
-    if (location.keywords?.trim()) counts.keywords += 1;
-    const hasPin = location.lat != null && location.lng != null;
-    const hasPolygon = location.type === "Place" && ((location.polygonCoordinates ?? footprints.get(location.id))?.length ?? 0) >= 3;
-    if (hasPin || hasPolygon) counts.mapPin += 1;
-  }
-  const total = scope.length;
-  return {
-    total,
-    checks: [
-      { key: "photo", label: "Photo", complete: counts.photo, total },
-      { key: "description", label: "Description", complete: counts.description, total },
-      { key: "keywords", label: "Search keywords", complete: counts.keywords, total },
-      { key: "mapPin", label: "Map pin", complete: counts.mapPin, total },
-    ],
-  };
-};
-
-export function generateDashboardAnalytics(range: DashboardRange, locations: Location[], now = Date.now(), buildings: Building[] = []): DashboardAnalytics {
-  const model = buildModel(locations, manilaDayNumber(now));
-  const { days, destinations } = model;
+export function generateDashboardAnalytics(range: DashboardRange, locations: Location[], now = Date.now()): DashboardAnalytics {
+  const { days, destinations } = buildModel(locations, manilaDayNumber(now));
   const length = range === "week" ? 7 : range === "month" ? 30 : days.length;
   const year = range.startsWith("year-") ? range.slice(5) : null;
   const current = year ? days.filter((day) => day.date.startsWith(year)) : days.slice(days.length - length);
-  const previous = range === "all" || year ? null : days.slice(days.length - 2 * length, days.length - length);
-  const bucketSize = range === "all" || year ? 7 : 1;
-
   const sumBy = (selector: (day: Day) => number) => current.reduce((sum, day) => sum + selector(day), 0);
 
-  const visitsByDestinationType: Record<DestinationType, number> = { Building: 0, Room: 0, Laboratory: 0, Office: 0, Restroom: 0 };
-  const destTotals = destinations.map((destination, index) => {
-    const searches = sumBy((day) => day.destSearches[index]);
-    const visits = sumBy((day) => day.destVisits[index]);
-    visitsByDestinationType[destination.type] += visits;
-    return { destination, searches, visits };
-  });
-  const topDestinations: AnalyticsDestination[] = destTotals
+  const topDestinations: AnalyticsDestination[] = destinations
+    .map((destination, index) => ({ destination, searches: sumBy((day) => day.destSearches[index]), visits: sumBy((day) => day.destVisits[index]) }))
     .filter((entry) => entry.searches > 0)
     .sort((a, b) => b.searches - a.searches)
     .slice(0, 8)
@@ -268,31 +175,5 @@ export function generateDashboardAnalytics(range: DashboardRange, locations: Loc
       searches,
       visits,
     }));
-
-  const completeness = buildCompleteness(locations, buildings);
-  return {
-    range,
-    current: totalsOf(current),
-    previous: previous ? totalsOf(previous) : null,
-    timeline: bucketize(current, bucketSize, (bucket) => ({
-      date: bucket[0].date,
-      searches: bucket.reduce((sum, day) => sum + day.searches, 0),
-      visits: bucket.reduce((sum, day) => sum + day.visits, 0),
-    })),
-    visitsByAccountType: {
-      student: sumBy((day) => day.visitsByAccount.student),
-      teacher: sumBy((day) => day.visitsByAccount.teacher),
-      visitor: sumBy((day) => day.visitsByAccount.visitor),
-    },
-    visitsByDestinationType,
-    registrations: bucketize(current, bucketSize, (bucket) => ({
-      date: bucket[0].date,
-      student: bucket.reduce((sum, day) => sum + day.registrations.student, 0),
-      teacher: bucket.reduce((sum, day) => sum + day.registrations.teacher, 0),
-      visitor: bucket.reduce((sum, day) => sum + day.registrations.visitor, 0),
-    })),
-    topDestinations,
-    completeness: completeness.checks,
-    completenessTotal: completeness.total,
-  };
+  return { range, topDestinations };
 }

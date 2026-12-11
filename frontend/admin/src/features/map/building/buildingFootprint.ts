@@ -137,28 +137,6 @@ export function findFirstOverlappingBuilding(
   return null;
 }
 
-export function findBuildingFootprintOverlaps(
-  buildings: readonly Building[],
-  filter?: (bldA: Building, bldB: Building) => boolean,
-): Array<{ bldA: Building; bldB: Building }> {
-  const overlaps: Array<{ bldA: Building; bldB: Building }> = [];
-
-  for (let i = 0; i < buildings.length; i++) {
-    const bldA = buildings[i];
-    if (!bldA.points || bldA.points.length < 3) continue;
-    for (let j = i + 1; j < buildings.length; j++) {
-      const bldB = buildings[j];
-      if (!bldB.points || bldB.points.length < 3) continue;
-      if (filter && !filter(bldA, bldB)) continue;
-      if (polygonsOverlap(bldA.points, bldB.points)) {
-        overlaps.push({ bldA, bldB });
-      }
-    }
-  }
-
-  return overlaps;
-}
-
 export function detectBuildingFootprintOverlap(
   points: MapPoint[],
   existingBuildings: readonly Building[],

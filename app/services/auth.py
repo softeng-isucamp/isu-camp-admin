@@ -242,11 +242,6 @@ class Admin(db.Model):
             return None
         return granted_permissions(self.permissions)
 
-    def may(self, action):
-        """Whether this account may take ``action``, one of PERMISSION_KEYS."""
-
-        return admin_may(self, action)
-
     def to_profile(self):
         """The account as My Profile reads it.
 
@@ -339,7 +334,7 @@ def admin_may(admin, action):
 # Recovery is the reason. Both addresses can be typed into Forgot password, so
 # an address shared by two accounts would be a code that could reach the wrong
 # inbox, or a username disclosed to whoever asked - which is exactly why
-# find_recovery_admin refuses an ambiguous address rather than guessing.
+# recovery_identity refuses an ambiguous address rather than guessing.
 #
 # The database does not enforce it (see the migration): accounts predating the
 # rule already share primary addresses, so the check lives here and is applied
@@ -704,29 +699,6 @@ def permission_error(admin, action, message=None):
     return permission_denied(message)
 
 
-def permission_required(action):
-    """Guard a write route behind one of the four permissions.
-
-    Returns ``(admin, None)`` or ``(None, response)`` like
-    :func:`admin_required`, which it builds on, so routes can chain the two.
-    The switches are read from the row on every request, exactly as
-    :func:`superadmin_required` reads the role, so withdrawing one takes effect
-    on the caller's next request rather than at their next sign-in.
-
-    Checked *before* any password confirmation: an administrator who may not
-    delete is told so outright rather than asked to confirm a password for
-    something the answer was always no to.
-    """
-
-    admin, error = admin_required()
-    if error:
-        return None, error
-
-    denied = permission_error(admin, action)
-    if denied:
-        return None, denied
-
-
 # ==========================================
 # PASSWORD CONFIRMATION FOR DESTRUCTIVE ACTIONS
 # ==========================================
@@ -922,18 +894,6 @@ def admins_with_email(email):
     return admins_holding_email(email, limit=2)
 
 
-def find_recovery_admin(email):
-    """The one active administrator ``email`` belongs to, or None.
-
-    None also covers a deactivated account and an address shared by several
-    accounts, so neither can be recovered into or have a username disclosed.
-    """
-    matches = admins_with_email(email)
-    if len(matches) == 1 and matches[0].is_active:
-        return matches[0]
-    return None
-
-
 # ==========================================
 # WHAT RECOVERY REMEMBERS BETWEEN REQUESTS
 # ==========================================
@@ -1051,8 +1011,8 @@ def recovery_identity(email):
     into, but its two addresses are still one thing being guessed at.
 
     The admin is who may be recovered, which is None for a deactivated account
-    and for an address several accounts share, exactly as
-    :func:`find_recovery_admin` decides it.
+    and for an address several accounts share, so neither can be recovered
+    into or have a username disclosed.
     """
 
     matches = admins_with_email(email)

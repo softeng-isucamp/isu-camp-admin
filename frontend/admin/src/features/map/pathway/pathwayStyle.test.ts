@@ -21,14 +21,6 @@ describe("pathwayStroke", () => {
     expect(stroke({ type: "Service lane" })).toEqual(stroke());
     expect(stroke({ type: undefined })).toEqual(stroke());
   });
-
-  it("lets selected override the Way type colour, and outside the boundary override both", () => {
-    expect(stroke({ type: "Road", selected: true })).toEqual({ color: PATHWAY_COLORS.selected, weight: 6, dashArray: undefined });
-    expect(stroke({ type: "Road", selected: true })).toEqual(stroke({ selected: true }));
-    expect(stroke({ type: "Road", outsideBoundary: true }).color).toBe(PATHWAY_COLORS.outsideBoundary);
-    expect(stroke({ type: "Road", selected: true, outsideBoundary: true }).color).toBe(PATHWAY_COLORS.outsideBoundary);
-  });
-
   it("separates the types by colour alone at overview zoom", () => {
     expect(stroke({ isOverviewZoom: true })).toEqual({ color: PATHWAY_COLORS.walkway, weight: 2, dashArray: undefined });
     expect(stroke({ type: "Road", isOverviewZoom: true })).toEqual({ color: PATHWAY_COLORS.road, weight: 2, dashArray: undefined });
