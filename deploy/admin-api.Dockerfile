@@ -17,7 +17,7 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' \
         'Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc' \
         > /etc/apt/sources.list.d/pgdg.sources \
     && apt-get update \
-    && apt-get install -y --no-install-recommends postgresql-client-17 \
+    && apt-get install -y --no-install-recommends postgresql-client-18 \
     && rm -rf /var/lib/apt/lists/*
 COPY deploy/requirements.lock /srv/requirements.lock
 RUN pip install --no-cache-dir --require-hashes -r requirements.lock
