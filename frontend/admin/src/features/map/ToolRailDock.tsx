@@ -115,7 +115,7 @@ export function ToolRailDock({ activeTool, onSelectTool, onBrowseWalkingNetwork,
               aria-expanded="true"
               title="Minimize tools"
               onClick={() => { setMinimized(true); setPathwayOptionsOpen(false); }}
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-lg font-bold text-[#3f4941] hover:bg-[#edf3ef]"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-lg font-bold text-[#3f4941] hover:bg-[#edf3ef] press"
             >
               ⚊
             </button>
@@ -197,15 +197,15 @@ export function ToolInterruptionDialog({ currentTool, requestedTool, onSuspend, 
   const requested = getToolDefinition(requestedTool);
 
   return (
-    <div className="absolute inset-0 z-[1100] grid place-items-center bg-[#14231b]/40 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-labelledby="tool-interruption-title">
-      <div className="w-full max-w-md rounded-[24px] border border-white/40 bg-white p-6 shadow-2xl">
+    <div className="dialog-overlay absolute inset-0 z-[1100] grid place-items-center bg-[#14231b]/40 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-labelledby="tool-interruption-title">
+      <div className="dialog-card w-full max-w-md rounded-[24px] border border-white/40 bg-white p-6 shadow-2xl">
         <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-amber-700">Incomplete {current.label} draft</p>
         <h2 id="tool-interruption-title" className="mt-1 text-xl font-extrabold text-[#17231d]">Switch to {requested.label}?</h2>
         <p className="mt-2 text-sm leading-6 text-[#526158]">Keep this provisional geometry to resume later, continue editing it now, or discard it before switching tools.</p>
         <div className="mt-5 flex flex-col gap-2">
-          <button type="button" onClick={onSuspend} className="rounded-xl bg-[#005931] px-4 py-3 text-sm font-extrabold text-white">Keep Draft for Later (Suspend)</button>
-          <button type="button" onClick={onContinue} className="rounded-xl border border-[#cad5ce] px-4 py-3 text-sm font-extrabold text-[#263b30]">Continue Editing</button>
-          <button type="button" onClick={onDiscard} className="rounded-xl px-4 py-2.5 text-sm font-bold text-[#a43d35]">Discard Geometry</button>
+          <button type="button" onClick={onSuspend} className="w-full rounded-xl bg-[#005931] px-4 py-3 text-sm font-extrabold text-white press">Keep Draft for Later (Suspend)</button>
+          <button type="button" onClick={onContinue} className="w-full rounded-xl border border-[#cad5ce] px-4 py-3 text-sm font-extrabold text-[#263b30] press">Continue Editing</button>
+          <button type="button" onClick={onDiscard} className="w-full rounded-xl px-4 py-2.5 text-sm font-bold text-red-700 press">Discard Geometry</button>
         </div>
       </div>
     </div>

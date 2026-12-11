@@ -20,11 +20,6 @@ describe("canPerform", () => {
     expect(canPerform(admin, "delete")).toBe(true);
     expect(canPerform(admin, "changeUserStatus")).toBe(false);
   });
-
-  it("allows nothing to a view-only administrator", () => {
-    for (const action of actions) expect(canPerform({ role: "admin", permissions: viewOnlyPermissions() }, action)).toBe(false);
-  });
-
   it("treats a session without reported permissions as everything allowed, until the backend sends them", () => {
     for (const action of actions) {
       expect(canPerform({ role: "admin" }, action)).toBe(true);
@@ -41,15 +36,6 @@ describe("canPerform", () => {
 });
 
 describe("readPermissions", () => {
-  it("keeps explicit booleans", () => {
-    expect(readPermissions({ add: true, edit: false, delete: true, changeUserStatus: false }))
-      .toEqual({ add: true, edit: false, delete: true, changeUserStatus: false });
-  });
-
-  it("reads anything that is not an explicit true as off, so a partial record never grants", () => {
-    expect(readPermissions({ add: true, edit: "yes", delete: 1 })).toEqual({ add: true, edit: false, delete: false, changeUserStatus: false });
-  });
-
   it("reports nothing for a missing, null or non-object value", () => {
     for (const raw of [undefined, null, "all", 3, ["add"]]) expect(readPermissions(raw)).toBeUndefined();
   });

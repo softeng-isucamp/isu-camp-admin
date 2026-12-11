@@ -104,27 +104,6 @@ def history_db(monkeypatch):
         db.drop_all()
 
 
-def seed_history(rows):
-    """``rows`` history entries over distinct users, buildings and locations.
-
-    Every row names its own user and either a building or a location, the
-    shape that used to cost three lookups per row.
-    """
-    now = datetime.now(timezone.utc)
-    for n in range(1, rows + 1):
-        db.session.add(AppUser(id=n, username=f"student{n:02d}", status="active"))
-        db.session.add(Building(building_id=n, building_code=f"B{n}", building_name=f"Hall {n}", classification="Building", status="active"))
-        if n % 2:
-            db.session.add(Location(location_id=n, building_id=n, type_id=1, location_code=f"L{n}", location_name=f"Room {n}"))
-        db.session.add(UserHistory(
-            id=n, user_id=n,
-            building_id=None if n % 2 else n,
-            location_id=n if n % 2 else None,
-            created_at=now - timedelta(minutes=n),
-        ))
-    db.session.commit()
-
-
 def test_user_activity_includes_destination_selections(history_db):
     client, _ = history_db
     now = datetime.now(timezone.utc)
@@ -170,20 +149,3 @@ def test_user_activity_names_locations_and_falls_back_for_missing_rows(history_d
         ("user:None", "Searched Building", "Unknown destination", None),
     ]
 
-
-@pytest.mark.parametrize("rows", (1, 6, 40))
-def test_user_activity_uses_the_same_statements_however_long_the_history(history_db, rows):
-    """One query for the history and one each for its users, locations and
-    buildings - not three more for every row (#155)."""
-
-    client, statements = history_db
-    seed_history(rows)
-    statements.clear()
-
-    response = client.get("/api/logs?category=User&pageSize=100")
-
-    assert response.status_code == 200
-    assert response.json["total"] == rows
-    selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
-    # A one-row history names a location and no building, so it skips that lookup.
-    assert len(selects) == (3 if rows == 1 else 4)

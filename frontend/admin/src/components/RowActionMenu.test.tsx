@@ -142,4 +142,19 @@ describe("RowActionMenu", () => {
     expect(ana).toHaveAttribute("aria-expanded", "false");
     expect(ben).toHaveAttribute("aria-expanded", "true");
   });
+
+  it("animates open for a pointer, and appears at once when opened from the keyboard", async () => {
+    const { trigger } = renderMenu();
+    await userEvent.click(trigger);
+    expect(screen.getByRole("menu")).not.toHaveClass("is-instant");
+    await userEvent.keyboard("{Escape}");
+
+    trigger.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("menu")).toHaveClass("is-instant");
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menu")).toHaveClass("is-instant");
+  });
 });

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { PageIcon } from "../../components/PageIcon";
 import { Card, Badge, Empty, ProgressBar, Spinner } from "../../components/UI";
 import { services, USE_HTTP_API } from "../../services/api";
 import { errorMessage } from "../../services/errors";
@@ -11,12 +12,11 @@ import metricOffices from "../../assets/figma/dashboard/metric-offices.svg";
 import { DashboardMapPreview } from "./DashboardMapPreview";
 import { AccountTypeSplit } from "./AccountTypeSplit";
 import { RangeSelect, rangeLabel } from "./RangeSelect";
-import { dashboardAnalyticsQueryKey } from "./analytics/AnalyticsTab";
-import { usePermissions } from "../auth/usePermissions";
+
+const dashboardAnalyticsQueryKey = (range: DashboardRange) => ["dashboard-analytics", range] as const;
 
 export function Dashboard() {
   const navigate = useNavigate();
-  const { can } = usePermissions();
   const [range, setRange] = useState<DashboardRange>("week");
   const { data, error, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["dashboard", range],
@@ -44,21 +44,19 @@ export function Dashboard() {
 
   return (
     <div className="page dashboard">
-      <section className="hero">
+      <section className="page-hero">
+        <PageIcon name="dashboard" />
         <div>
-          <p className="eyebrow">KUMPAS ADMIN</p>
           <h1>Campus Overview</h1>
           <p>Campus data quality, location coverage, map setup, and recent admin activity.</p>
         </div>
-        <Link className="btn btn-primary" to="/locations">
-          Open Locations
-        </Link>
-      </section>
-      <div className="dashboard-bar">
-        <div className="dashboard-range">
+        <div className="page-hero-actions">
           <RangeSelect value={range} onChange={setRange} firstYear={data?.firstAnalyticsYear} disabled={isFetching} label="Dashboard time range" />
+          <Link className="btn btn-pill btn-primary" to="/locations">
+            Open Locations
+          </Link>
         </div>
-      </div>
+      </section>
       <>
           <div className="metric-grid">
             <Link className="card dashboard-link" to="/locations">

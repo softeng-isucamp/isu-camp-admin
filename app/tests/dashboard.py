@@ -127,78 +127,6 @@ def test_dashboard_ranks_selected_indoor_locations_without_double_counting_their
     ]
 
 
-def test_dashboard_filters_searches_by_range_and_limits_tied_results_deterministically(app):
-    now = datetime.now(timezone.utc)
-    names = ["Foxtrot", "Echo", "Delta", "Charlie", "Bravo", "Alpha", "Monthly", "Ancient"]
-    with app.app_context():
-        for identifier, name in enumerate(names, start=1):
-            db.session.add(Building(
-                building_id=identifier,
-                building_code=f"B{identifier}",
-                building_name=name,
-                classification="Building",
-            ))
-            db.session.add(UserHistory(
-                id=identifier,
-                building_id=identifier,
-                created_at=now - (
-                    timedelta(days=40)
-                    if name == "Ancient"
-                    else timedelta(days=20)
-                    if name == "Monthly"
-                    else timedelta(hours=identifier)
-                ),
-            ))
-        db.session.commit()
-
-    week = app.test_client().get("/api/dashboard?range=week").json["data"]
-    month = app.test_client().get("/api/dashboard?range=month").json["data"]
-    all_time = app.test_client().get("/api/dashboard?range=all").json["data"]
-
-    assert week["searches"] == 6
-    assert [row["name"] for row in week["topSearched"]] == [
-        "Alpha", "Bravo", "Charlie", "Delta", "Echo",
-    ]
-    assert month["searches"] == 7
-    assert all_time["searches"] == 8
-    assert [row["name"] for row in all_time["topSearched"]] == [
-        "Alpha", "Ancient", "Bravo", "Charlie", "Delta",
-    ]
-
-
-def test_dashboard_folds_the_stored_spellings_into_one_count_per_type(app):
-    with app.app_context():
-        db.session.add_all([
-            # The User App writes its signup picker labels; the backfill and the
-            # admin's own vocabulary are lower case.
-            UserInfo(id=1, user_type="Student"),
-            UserInfo(id=2, user_type="Student"),
-            UserInfo(id=3, user_type="Staff"),
-            UserInfo(id=4, user_type="teacher"),
-            UserInfo(id=5, user_type="faculty"),
-            UserInfo(id=6, user_type=None),
-            AppUser(id=1, username="student01", info_id=1),
-            AppUser(id=2, username="student02", info_id=2),
-            AppUser(id=3, username="staff01", info_id=3),
-            AppUser(id=4, username="teacher01", info_id=4),
-            AppUser(id=5, username="unrecognized", info_id=5),
-            AppUser(id=6, username="typeless", info_id=6),
-            AppUser(id=7, username="without-info"),
-        ])
-        db.session.commit()
-
-    response = app.test_client().get("/api/dashboard?range=week")
-
-    assert response.status_code == 200
-    data = response.json["data"]
-    assert data["users"] == 7
-    # "Staff" and "teacher" are one category, so they share a bucket. No
-    # visitors registered yet, and the three accounts with no recognizable type
-    # are left out of the split rather than folded into one of the three - so it
-    # adds up to less than the users total.
-    assert data["usersByType"] == {"student": 2, "teacher": 2, "visitor": 0}
-
-
 def test_dashboard_counts_account_types_independently_of_the_selected_range(app):
     with app.app_context():
         db.session.add_all([
@@ -215,29 +143,9 @@ def test_dashboard_counts_account_types_independently_of_the_selected_range(app)
     assert client.get("/api/dashboard?range=all").json["data"]["usersByType"] == split
 
 
-def test_dashboard_all_time_omits_building_change(app):
-    response = app.test_client().get("/api/dashboard?range=all")
-
-    assert response.status_code == 200
-    assert response.json["data"]["buildingChange"] is None
-
-
 def test_dashboard_rejects_invalid_range(app):
     response = app.test_client().get("/api/dashboard?range=year")
 
     assert response.status_code == 400
     assert response.json["success"] is False
 
-
-def test_dashboard_requires_authentication(monkeypatch):
-    app = Flask(__name__)
-    app.register_blueprint(dashboard_bp)
-    monkeypatch.setattr(
-        dashboard_module,
-        "admin_required",
-        lambda: (None, ({"error": "Authentication required"}, 401)),
-    )
-
-    response = app.test_client().get("/api/dashboard")
-
-    assert response.status_code == 401

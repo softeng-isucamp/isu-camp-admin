@@ -89,7 +89,7 @@ export function RouteNodePlacePanel({
       <div className="flex items-center gap-2 mt-4">
         <button
           type="button"
-          className="px-3 py-2 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] transition cursor-pointer"
+          className="px-3 py-2 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] transition press cursor-pointer"
           onClick={() => onCancel()}
         >
           Cancel
@@ -98,7 +98,7 @@ export function RouteNodePlacePanel({
           type="button"
           disabled={!pointTool.position || !coordinatesValid || !pointTool.placingNodeName.trim() || savingAction === "route-node"}
           onClick={handleSavePlacedNode}
-          className="px-5 py-2 bg-[#005931] hover:bg-[#004727] text-white rounded-full text-xs font-bold shadow disabled:opacity-40 transition cursor-pointer"
+          className="px-5 py-2 bg-[#005931] hover:bg-[#004727] text-white rounded-full text-xs font-bold shadow disabled:opacity-40 transition press cursor-pointer"
         >
           {savingAction === "route-node" && <Spinner size={12} />}
           {savingAction === "route-node" ? "Saving Route Node…" : "Save Route Node"}

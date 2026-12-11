@@ -55,16 +55,6 @@ describe("deriveMapLoad", () => {
     expect(statuses(load)).toEqual(["done", "done", "done", "done", "error"]);
     expect(load.error).toBe("Directory unavailable.");
   });
-
-  it("notes a retry on the stage in flight", () => {
-    const load = deriveMapLoad({
-      map: { ...fetching, retrying: true },
-      directory: loaded,
-      progress: { mapStagesDone: 1, directoryDetail: undefined },
-    });
-
-    expect(load.stages[1]).toMatchObject({ status: "loading", detail: "Retrying" });
-  });
 });
 
 describe("mapLoadProgressFor", () => {

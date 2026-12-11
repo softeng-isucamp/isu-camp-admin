@@ -6,6 +6,7 @@ import type { EditorMode } from "../types";
 import type L from "leaflet";
 import { createLocationPinIcon, createVertexIcon, splitIcon } from "../mapIcons";
 import { polygonFeatureAnchor } from "../mapEditing";
+import { MAP_DANGER } from "../mapColors";
 import type { useBuildingFootprintEditing } from "./useBuildingFootprintEditing";
 
 interface BuildingFootprintLayerProps {
@@ -41,7 +42,7 @@ export function BuildingFootprintLayer({
             positions={building.points}
             pathOptions={{
               color: !geometryOnCampus(building.points, campusBoundary)
-                ? "#b42318"
+                ? MAP_DANGER
                 : isSelected
                   ? "#e67e22"
                   : "#278b70",
@@ -97,7 +98,7 @@ export function BuildingDraftLayer({ editor, mode, campusBoundary, isOverviewZoo
         <Polygon
           positions={points}
           pathOptions={{
-            color: polygonInvalid ? "#b42318" : "#005931",
+            color: polygonInvalid ? MAP_DANGER : "#005931",
             fillColor: "#8fd1bd",
             fillOpacity: 0.25,
             weight: 2,

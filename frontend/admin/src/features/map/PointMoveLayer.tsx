@@ -3,6 +3,7 @@ import { Marker, Polyline, Tooltip, useMap } from "react-leaflet";
 import L from "leaflet";
 import { pointOnCampus, type MapPoint } from "./campusBoundary";
 import { ghostPointIcon, movingPointIcon } from "./mapIcons";
+import { MAP_DANGER } from "./mapColors";
 import { findPointSnap, type PointSnapTarget } from "./pointInteractions";
 
 interface PointMoveLayerProps {
@@ -70,7 +71,7 @@ export function PointMoveLayer({
         positions={[origin, position]}
         pathOptions={{
           className: "point-move-tether",
-          color: outsideBoundary ? "#b42318" : "#005931",
+          color: outsideBoundary ? MAP_DANGER : "#005931",
           dashArray: "6 6",
           weight: 2,
         }}

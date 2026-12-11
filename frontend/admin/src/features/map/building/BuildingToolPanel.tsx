@@ -57,7 +57,7 @@ export function BuildingToolPanel({ editor, savingAction, onSave: handleSaveBuil
           </p>
           <button
             type="button"
-            className="mt-3 rounded-full border border-[#005931] bg-white px-3 py-1.5 text-xs font-bold text-[#005931]"
+            className="mt-3 rounded-full border border-[#005931] bg-white px-3 py-1.5 text-xs font-bold text-[#005931] press"
             onClick={() => {
               const buildingId = editingBuildingId;
               cancelBuildingDraft();
@@ -77,7 +77,7 @@ export function BuildingToolPanel({ editor, savingAction, onSave: handleSaveBuil
           )}
           <div className="mt-3 space-y-2">
             <p className="text-xs text-[#3f4941]">Add the Building identity and descriptive details before committing this footprint.</p>
-            <button type="button" className="w-full rounded-xl border border-[#005931] bg-emerald-50 px-3 py-2 text-xs font-bold text-[#005931]" onClick={() => setBuildingDetailsModalOpen(true)}>
+            <button type="button" className="w-full rounded-xl border border-[#005931] bg-emerald-50 px-3 py-2 text-xs font-bold text-[#005931] press" onClick={() => setBuildingDetailsModalOpen(true)}>
               {buildingName.trim() || buildingCode.trim() ? "Open Building details" : "Add Building details"}
             </button>
             {(buildingName.trim() || buildingCode.trim()) && <p className="text-[11px] text-[#526359]">{buildingName || "Unnamed Building"} {buildingCode ? `· ${buildingCode}` : ""}</p>}
@@ -152,7 +152,7 @@ export function BuildingToolPanel({ editor, savingAction, onSave: handleSaveBuil
             type="button"
             disabled={!points.length}
             onClick={() => setPoints((c) => c.slice(0, -1))}
-            className="px-3 py-1.5 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] disabled:opacity-40 transition cursor-pointer"
+            className="px-3 py-1.5 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] disabled:opacity-40 transition press cursor-pointer"
           >
             Remove Last Point
           </button>
@@ -160,7 +160,7 @@ export function BuildingToolPanel({ editor, savingAction, onSave: handleSaveBuil
             type="button"
             disabled={!points.length}
             onClick={() => setPoints([])}
-            className="px-3 py-1.5 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] disabled:opacity-40 transition cursor-pointer"
+            className="px-3 py-1.5 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] disabled:opacity-40 transition press cursor-pointer"
           >
             Clear Area
           </button>
@@ -178,7 +178,7 @@ export function BuildingToolPanel({ editor, savingAction, onSave: handleSaveBuil
       <div className="flex items-center gap-2 mt-4 pt-3 border-t border-[#e1e3e4]">
         <button
           type="button"
-          className="px-3 py-2 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] transition cursor-pointer"
+          className="px-3 py-2 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] transition press cursor-pointer"
           onClick={cancelBuildingDraft}
         >
           Cancel
@@ -186,7 +186,7 @@ export function BuildingToolPanel({ editor, savingAction, onSave: handleSaveBuil
         {!editingBuildingId && polygonClosed && (
           <button
             type="button"
-            className="px-3 py-2 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] transition cursor-pointer"
+            className="px-3 py-2 bg-[#f8f9fa] border border-[#dbe0e2] text-[#3f4941] rounded-full text-xs font-bold hover:bg-[#e1e3e4] transition press cursor-pointer"
             onClick={() => setPolygonClosed(false)}
           >
             ▱ Edit Shape
@@ -196,7 +196,7 @@ export function BuildingToolPanel({ editor, savingAction, onSave: handleSaveBuil
           type="button"
           disabled={savingAction === "building" || !canFinishFootprint}
           onClick={handleSaveBuilding}
-          className="px-5 py-2 bg-[#005931] hover:bg-[#004727] text-white rounded-full text-xs font-bold shadow disabled:opacity-40 transition cursor-pointer"
+          className="px-5 py-2 bg-[#005931] hover:bg-[#004727] text-white rounded-full text-xs font-bold shadow disabled:opacity-40 transition press cursor-pointer"
         >
           {savingAction === "building" && <Spinner size={12} />}
           {savingAction === "building" ? "Saving Building Footprint…" : "Update Building Footprint"}

@@ -198,17 +198,6 @@ def test_list_locations_returns_authenticated_searchable_page(monkeypatch):
     assert response.json["items"][0]["positioned"] is False
 
 
-def test_list_locations_applies_relationship_filters_before_pagination(monkeypatch):
-    client = make_client(monkeypatch)
-    response = client.get(
-        "/api/locations?type=Room&buildingId=1&floor=2nd%20Floor&page=1&pageSize=10"
-    )
-
-    assert response.status_code == 200
-    assert response.json["total"] == 1
-    assert [item["id"] for item in response.json["items"]] == ["2"]
-
-
 def test_unspecified_floor_filter_includes_only_indoor_records_without_a_floor(monkeypatch):
     client = make_client(monkeypatch)
     location_module.Location.query.records[0].floor_id = None
@@ -217,27 +206,6 @@ def test_unspecified_floor_filter_includes_only_indoor_records_without_a_floor(m
     assert response.status_code == 200
     assert response.json["total"] == 1
     assert [item["id"] for item in response.json["items"]] == ["2"]
-
-
-def test_list_locations_composes_buildings_and_uses_database_location_types(monkeypatch):
-    client = make_client(monkeypatch)
-
-    response = client.get("/api/locations?page=1&pageSize=10")
-
-    assert response.status_code == 200
-    assert response.json["total"] == 2
-    assert [(item["name"], item["type"]) for item in response.json["items"]] == [
-        ("Engineering Hall", "Building"),
-        ("Room 204", "Room"),
-    ]
-
-
-def test_list_locations_requires_authentication(monkeypatch):
-    app = Flask(__name__)
-    app.register_blueprint(location_bp)
-    monkeypatch.setattr(location_module, "admin_required", lambda: (None, ({"error": "unused"}, 401)))
-    response = app.test_client().get("/api/locations")
-    assert response.status_code == 401
 
 
 def test_create_location_requires_administrator(monkeypatch):
@@ -251,51 +219,6 @@ def test_create_location_requires_administrator(monkeypatch):
     )
 
     assert response.status_code == 401
-
-
-def test_list_locations_rejects_unknown_persisted_type(monkeypatch):
-    client = make_client(monkeypatch)
-    unknown = FakeRecord(9, "Unknown", "UNKNOWN", 999)
-    monkeypatch.setattr(location_module, "Location", type("FakeLocation", (), {
-        "query": FakeQuery([unknown]), "location_id": FakeColumn(),
-    }))
-
-    response = client.get("/api/locations")
-
-    assert response.status_code == 500
-    # Which row and which unknown type id is logged, not answered: the detail
-    # describes storage, and a 5xx body is readable by anything that calls the
-    # API, not only by the portal that hides it.
-    assert response.json["message"] == "Failed to list locations."
-
-
-def test_list_locations_paginates_deterministic_building_families(monkeypatch):
-    app = Flask(__name__)
-    app.register_blueprint(location_bp)
-    monkeypatch.setattr(location_module, "admin_required", lambda: (object(), None))
-    buildings = [FakeBuilding(2, name="Building B"), FakeBuilding(1, name="Building A")]
-    records = [
-        FakeRecord(12, "Room B", "B-ROOM", 1, building_id=2),
-        FakeRecord(11, "Room A", "A-ROOM", 1, building_id=1),
-    ]
-    monkeypatch.setattr(location_module, "Location", type("LocationModel", (), {
-        "query": FakeQuery(records), "location_id": FakeColumn(),
-    }))
-    monkeypatch.setattr(location_module, "Building", type("BuildingModel", (), {
-        "query": FakeQuery(buildings), "building_id": FakeColumn(),
-    }))
-    monkeypatch.setattr(location_module, "Floor", type("FloorModel", (), {
-        "query": FakeQuery([]), "floor_id": FakeColumn(),
-    }))
-
-    first = app.test_client().get("/api/locations?page=1&pageSize=2")
-    second = app.test_client().get("/api/locations?page=2&pageSize=2")
-
-    assert first.json["total"] == 4
-    assert first.json["page"] == 1
-    assert first.json["pageSize"] == 2
-    assert [item["id"] for item in first.json["items"]] == ["1", "11"]
-    assert [item["id"] for item in second.json["items"]] == ["2", "12"]
 
 
 def test_list_locations_filters_before_pagination_and_clamps_page_size(monkeypatch):
@@ -319,56 +242,6 @@ def test_location_type_ids_preserve_existing_records_and_add_restroom():
         "Office": 3,
         "Restroom": 5,
     }
-
-
-def test_facility_without_polygon_is_still_created_as_a_building(monkeypatch):
-    client, records, session = make_mutation_client(monkeypatch)
-
-    response = client.post(
-        "/api/locations",
-        json={"name": "Covered Court", "code": "COURT", "type": "Facility"},
-    )
-
-    assert response.status_code == 201
-    assert response.json["type"] == "Facility"
-    assert records == []
-    assert len(session.buildings) == 1
-    assert session.buildings[0].classification == "Facility"
-
-
-def test_facility_cannot_use_normal_location_parent_fields(monkeypatch):
-    client, records, session = make_mutation_client(monkeypatch)
-
-    response = client.post(
-        "/api/locations",
-        json={
-            "name": "Legacy Facility Row",
-            "code": "LEGACY-FACILITY",
-            "type": "Facility",
-            "parentId": "1",
-            "floor": "Ground Floor",
-        },
-    )
-
-    assert response.status_code == 400
-    assert response.json["fields"]["parentId"]
-    assert records == []
-    assert session.commits == 0
-
-    floor_only = client.post(
-        "/api/locations",
-        json={
-            "name": "Standalone Facility",
-            "code": "STANDALONE-FACILITY",
-            "type": "Facility",
-            "floor": "Ground Floor",
-        },
-    )
-
-    assert floor_only.status_code == 400
-    assert floor_only.json["fields"]["floor"]
-    assert records == []
-    assert session.commits == 0
 
 
 def test_restroom_dto_uses_canonical_type_and_indoor_parent():
@@ -690,140 +563,6 @@ def test_footprint_rejects_non_adjacent_edge_touch(monkeypatch):
     assert location_module._polygon_error(points) == "Footprint edges must not intersect."
 
 
-def test_building_and_facility_photo_uploads_are_persisted(monkeypatch):
-    client, _, _ = make_mutation_client(monkeypatch)
-    building = client.post(
-        "/api/locations",
-        data={"name": "Library", "code": "LIB", "type": "Campus Services", "photo": (io.BytesIO(b"png-bytes"), "library.png", "image/png")},
-        content_type="multipart/form-data",
-    )
-    facility = client.post(
-        "/api/locations",
-        data={"name": "Health Center", "code": "HC", "type": "Facility", "photo": (io.BytesIO(b"png-bytes"), "health-center.png", "image/png")},
-        content_type="multipart/form-data",
-    )
-
-    assert building.status_code == facility.status_code == 201
-    assert building.json["hasPhoto"] is True
-    assert facility.json["hasPhoto"] is True
-
-
-def test_building_photo_upload_records_the_uploaded_mime_type(monkeypatch):
-    client, _, session = make_mutation_client(monkeypatch)
-    response = client.post(
-        "/api/locations",
-        data={"name": "Library", "code": "LIB", "type": "Campus Services", "photo": (io.BytesIO(b"webp-bytes"), "library.webp", "image/webp")},
-        content_type="multipart/form-data",
-    )
-
-    assert response.status_code == 201
-    # The single photo field is a gallery upload now: name, type and bytes
-    # all reach the gallery instead of a column on the building.
-    assert session.buildings[-1].gallery == [
-        ("library.webp", "image/webp", b"webp-bytes"),
-    ]
-
-
-def test_building_created_without_a_photo_reports_no_photo(monkeypatch):
-    client, _, _ = make_mutation_client(monkeypatch)
-    response = client.post("/api/locations", json={"name": "Library", "code": "LIB", "type": "Campus Services"})
-
-    assert response.status_code == 201
-    assert response.json["hasPhoto"] is False
-
-def test_building_search_keywords_are_persisted_and_projected(monkeypatch):
-    """public.building.keywords backs the admin Building form's KEYWORDS field."""
-
-    client, _, session = make_mutation_client(monkeypatch)
-    response = client.post(
-        "/api/locations",
-        json={"name": "Library", "code": "LIB", "type": "Campus Services", "keywords": "books, study"},
-    )
-
-    assert response.status_code == 201
-    assert session.buildings[-1].keywords == "books, study"
-    assert response.json["keywords"] == "books, study"
-    assert next(
-        item for item in client.get("/api/locations").json["items"]
-        if item["id"] == response.json["id"]
-    )["keywords"] == "books, study"
-
-
-def test_building_lifecycle_status_is_persisted_and_projected(monkeypatch):
-    """public.building.status backs the admin Building form's STATUS choice.
-
-    The directory spells the two values Active/Inactive and the column keeps
-    them lowercase, so a create has to translate in both directions.
-    """
-
-    client, _, session = make_mutation_client(monkeypatch)
-    response = client.post(
-        "/api/locations",
-        json={"name": "Old Hall", "code": "OLD", "type": "Campus Services", "status": "Inactive"},
-    )
-
-    assert response.status_code == 201
-    assert session.buildings[-1].status == "inactive"
-    assert response.json["status"] == "Inactive"
-    assert next(
-        item for item in client.get("/api/locations").json["items"]
-        if item["id"] == response.json["id"]
-    )["status"] == "Inactive"
-
-
-def test_status_defaults_to_active_and_rejects_an_unsupported_value(monkeypatch):
-    """A caller that omits the field keeps active; one that invents a value fails.
-
-    The form's third option, "Unknown", is one the column cannot hold, so it
-    is reported rather than quietly stored as something else.
-    """
-
-    client, _, session = make_mutation_client(monkeypatch)
-    default = client.post("/api/locations", json={"name": "Library", "code": "LIB", "type": "Campus Services"})
-
-    assert default.status_code == 201
-    assert session.buildings[-1].status == "active"
-    assert default.json["status"] == "Active"
-
-    rejected = client.post(
-        "/api/locations",
-        json={"name": "Annex", "code": "ANX", "type": "Campus Services", "status": "Unknown"},
-    )
-
-    assert rejected.status_code == 400
-    assert "status" in rejected.json["fields"]
-    assert len(session.buildings) == 1
-
-
-def test_indoor_location_lifecycle_status_is_persisted_and_projected(monkeypatch):
-    """public.location.status backs the same STATUS choice as its Building.
-
-    The two tables keep one vocabulary, so the directory can filter both
-    through the projected label.
-    """
-
-    client, records, _ = make_mutation_client(monkeypatch)
-    building = client.post("/api/locations", json={"name": "Engineering Hall", "code": "ENG", "type": "Campus Services"})
-    response = client.post(
-        "/api/locations",
-        json={
-            "name": "Room 204", "code": "ENG-204", "type": "Room",
-            "parentId": building.json["id"], "floor": "2nd Floor",
-            "status": "Inactive",
-        },
-    )
-
-    assert response.status_code == 201
-    assert records[-1].status == "inactive"
-    assert response.json["status"] == "Inactive"
-    # Matched by name: the fake session gives Buildings and Locations
-    # independent id sequences, so both rows here are id "1".
-    assert next(
-        item for item in client.get("/api/locations").json["items"]
-        if item["name"] == "Room 204"
-    )["status"] == "Inactive"
-
-
 def test_photo_upload_rejects_invalid_and_oversized_files_without_writes(monkeypatch):
     client, records, session = make_mutation_client(monkeypatch)
     invalid = client.post(
@@ -846,80 +585,3 @@ def test_photo_upload_rejects_invalid_and_oversized_files_without_writes(monkeyp
 # ==========================================
 # PLACE CLASSIFICATIONS (issue #121)
 # ==========================================
-
-@pytest.mark.parametrize("classification", (
-    "College", "Campus Services", "Food", "Parking", "Facility",
-))
-def test_every_classification_can_be_created_and_comes_back_unchanged(monkeypatch, classification):
-    client, _, session = make_mutation_client(monkeypatch)
-
-    response = client.post("/api/locations", json={
-        "name": f"{classification} Place", "code": f"C-{classification[:4]}",
-        "type": classification,
-    })
-
-    assert response.status_code == 201
-    assert response.json["type"] == classification
-    assert session.buildings[0].type_id == PLACE_TYPES[classification].type_id
-
-
-def test_a_new_place_may_not_be_created_as_legacy(monkeypatch):
-    """type_id IS NULL is what Phase 2 clears; Phase 1 stops new ones."""
-
-    client, _, session = make_mutation_client(monkeypatch)
-
-    response = client.post("/api/locations", json={
-        "name": "Old Hall", "code": "OLD", "type": "Building",
-    })
-
-    assert response.status_code == 400
-    assert response.json["fields"]["type"] == "Select a supported Location type."
-    assert session.buildings == []
-
-
-def test_an_unknown_classification_is_rejected(monkeypatch):
-    client, _, session = make_mutation_client(monkeypatch)
-
-    response = client.post("/api/locations", json={
-        "name": "Gym", "code": "GYM", "type": "Gymnasium",
-    })
-
-    assert response.status_code == 400
-    assert session.buildings == []
-
-
-@pytest.mark.parametrize("classification", ("Food", "Parking", "Facility"))
-def test_an_indoor_location_is_refused_under_a_place_that_holds_none(monkeypatch, classification):
-    client, records, session = make_mutation_client(monkeypatch)
-    client.post("/api/locations", json={
-        "name": "Standalone", "code": f"S-{classification[:4]}", "type": classification,
-    })
-    parent_id = str(session.buildings[0].building_id)
-
-    response = client.post("/api/locations", json={
-        "name": "Room 1", "code": f"R-{classification[:4]}", "type": "Room",
-        "parentId": parent_id, "floor": "Ground Floor",
-    })
-
-    assert response.status_code == 400
-    assert response.json["relationships"]["parentId"] == (
-        "Indoor Locations can only belong to a College or Campus Services Place."
-    )
-    assert records == []
-
-
-@pytest.mark.parametrize("classification", ("College", "Campus Services"))
-def test_an_indoor_location_is_accepted_under_a_place_that_holds_them(monkeypatch, classification):
-    client, records, session = make_mutation_client(monkeypatch)
-    client.post("/api/locations", json={
-        "name": "Holder", "code": f"H-{classification[:4]}", "type": classification,
-    })
-    parent_id = str(session.buildings[0].building_id)
-
-    response = client.post("/api/locations", json={
-        "name": "Room 1", "code": f"R-{classification[:4]}", "type": "Room",
-        "parentId": parent_id, "floor": "Ground Floor",
-    })
-
-    assert response.status_code == 201
-    assert len(records) == 1

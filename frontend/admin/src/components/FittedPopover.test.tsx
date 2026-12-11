@@ -90,4 +90,17 @@ describe("FittedPopover", () => {
     layout({ anchor: { left: 800, top: 40, width: 160, height: 62 }, popover: { left: 804, top: 108, width: 156, height: 640 } });
     expect(renderPopover()).not.toHaveClass("opens-up");
   });
+
+  it("decides from its settled size while its entrance animation still has it scaled down", () => {
+    // First frame of the row menu's entrance: drawn at 96% from its top edge, so it looks as if it fits.
+    layout({ anchor: { left: 800, top: 556, width: 160, height: 36 }, popover: { left: 804, top: 598, width: 150, height: 92 } });
+    // Its layout size is the size it settles at, which runs past the viewport's bottom margin.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "menu" ? 96 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "menu" ? 156 : 0;
+    });
+    expect(renderPopover()).toHaveClass("opens-up");
+  });
 });
