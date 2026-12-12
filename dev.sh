@@ -7,16 +7,19 @@ set -e
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
 
-MODE="${1:---real}"
-if [ "$#" -gt 1 ]; then
-    echo "Usage: ./dev.sh [--real|--fixture]"
-    exit 1
+MODE="--real"
+ALLOW_LIVE=0
+for arg in "$@"; do
+    case "$arg" in
+        --real|--fixture) MODE="$arg" ;;
+        --allow-live) ALLOW_LIVE=1 ;;
+        --help|-h) echo "Usage: ./dev.sh [--real|--fixture] [--allow-live] (default: --real)"; exit 0 ;;
+        *) echo "Usage: ./dev.sh [--real|--fixture] [--allow-live]"; exit 1 ;;
+    esac
+done
+if [ "$ALLOW_LIVE" -eq 1 ]; then
+    export ALLOW_LIVE_DB=1
 fi
-case "$MODE" in
-    --real|--fixture) ;;
-    --help|-h) echo "Usage: ./dev.sh [--real|--fixture] (default: --real)"; exit 0 ;;
-    *) echo "Usage: ./dev.sh [--real|--fixture]"; exit 1 ;;
-esac
 
 echo "=========================================="
 echo " Starting ISU-CAMP Backend & Frontend "
@@ -186,15 +189,20 @@ echo "[MODE] Real: authenticated backend at $VITE_API_BASE_URL; database require
 echo "[LOGIN] Use a real backend account. Fixture credentials do not apply."
 
 require_command python3
-if [ ! -d "venv" ]; then
+if [ -x ".venv/bin/python" ]; then
+    PYTHON=".venv/bin/python"
+elif [ -x "venv/bin/python" ]; then
+    PYTHON="venv/bin/python"
+else
     echo "[SETUP] Creating virtual environment..."
     python3 -m venv venv
     echo "[SETUP] Installing Python dependencies..."
     venv/bin/pip install -r requirements.txt
+    PYTHON="venv/bin/python"
 fi
 
 echo "[SETUP] Checking database connection..."
-venv/bin/python app/services/check_db.py
+"$PYTHON" app/services/check_db.py
 
 # After the database check, so a port conflict never tears down a working
 # previous run that this one could not have replaced anyway.
@@ -202,7 +210,7 @@ reset_dev_ports 5000 5173
 
 # Start Backend
 echo "[1/2] Starting Flask Backend on http://127.0.0.1:5000..."
-venv/bin/python app/services/database.py &
+"$PYTHON" app/services/database.py &
 BACKEND_PID=$!
 
 # Start Frontend
