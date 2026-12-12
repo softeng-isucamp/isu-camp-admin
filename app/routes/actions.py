@@ -401,11 +401,16 @@ def delete_location(location_id):
         # Floors, waypoints and saved user history all hold NO ACTION keys to
         # these records, so the dependents are cleared in order rather than
         # left to the database (see services.record_deletion).
+        target_name = (
+            getattr(building, "building_name", None)
+            if building is not None
+            else getattr(location, "location_name", None)
+        )
         if building is not None:
             purge_building(location_id)
         else:
             purge_location(location_id)
-        log_audit("Admin", None, "delete", "Building" if building else "Location", location_id)
+        log_audit("Admin", None, "delete", "Building" if building else "Location", location_id, target_name)
         db.session.commit()
 
         return jsonify({

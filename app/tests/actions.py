@@ -276,6 +276,44 @@ def test_actions_delete_uses_type_when_location_and_building_ids_overlap(monkeyp
     assert purges == [("location", 42)]
 
 
+def test_actions_delete_records_location_name_in_audit_detail(monkeypatch):
+    app = Flask(__name__)
+    app.register_blueprint(actions_bp)
+    session = FakeSession()
+    location = type("Location", (), {"location_id": 42, "location_name": "Verify Lab 501"})()
+    monkeypatch.setattr(actions_module, "admin_required", lambda: (object(), None))
+    monkeypatch.setattr(actions_module, "Location", type("LocationModel", (), {"query": FakeQuery(location)}))
+    monkeypatch.setattr(actions_module, "Building", type("BuildingModel", (), {"query": FakeQuery(None)}))
+    _record_purges(monkeypatch)
+    audits = []
+    monkeypatch.setattr(actions_module, "log_audit", lambda *args: audits.append(args))
+    monkeypatch.setattr(actions_module.db, "session", session)
+
+    response = app.test_client().delete("/api/actions/locations/42?type=Laboratory")
+
+    assert response.status_code == 200
+    assert audits == [("Admin", None, "delete", "Location", 42, "Verify Lab 501")]
+
+
+def test_actions_delete_records_building_name_in_audit_detail(monkeypatch):
+    app = Flask(__name__)
+    app.register_blueprint(actions_bp)
+    session = FakeSession()
+    building = type("Building", (), {"type_id": None, "building_type": None, "building_id": 42, "building_name": "Science Hall"})()
+    monkeypatch.setattr(actions_module, "admin_required", lambda: (object(), None))
+    monkeypatch.setattr(actions_module, "Location", type("LocationModel", (), {"query": FakeQuery(None)}))
+    monkeypatch.setattr(actions_module, "Building", type("BuildingModel", (), {"query": FakeQuery(building)}))
+    _record_purges(monkeypatch)
+    audits = []
+    monkeypatch.setattr(actions_module, "log_audit", lambda *args: audits.append(args))
+    monkeypatch.setattr(actions_module.db, "session", session)
+
+    response = app.test_client().delete("/api/actions/locations/42")
+
+    assert response.status_code == 200
+    assert audits == [("Admin", None, "delete", "Building", 42, "Science Hall")]
+
+
 def test_actions_delete_rolls_a_failed_building_purge_back(monkeypatch):
     """A Building whose Floors or saved history block the delete must not
     leave the Building half-removed."""
