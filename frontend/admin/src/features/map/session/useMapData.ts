@@ -3,8 +3,13 @@ import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-q
 import { services } from "../../../services/api";
 import { errorMessage } from "../../../services/errors";
 import { fetchLocationDirectory, LOCATION_DIRECTORY_QUERY_KEY } from "../../../services/locationDirectory";
+import type { Location, Pathway, RouteNode } from "../../../types";
 import { echagueCampusBoundary } from "../campusBoundary";
 import { deriveMapLoad, mapLoadProgressFor, type MapLoadState, type QueryLoadState } from "./mapLoadProgress";
+
+const EMPTY_LOCATIONS: Location[] = [];
+const EMPTY_NODES: RouteNode[] = [];
+const EMPTY_PATHWAYS: Pathway[] = [];
 
 const queryLoadState = (query: UseQueryResult<unknown>): QueryLoadState => ({
   hasData: query.data !== undefined,
@@ -71,9 +76,9 @@ export function useMapData() {
 
   const load: MapLoadState = { ...derivedLoad, retry };
 
-  const directoryLocations = data?.locations || [];
-  const directoryNodes = data?.nodes || [];
-  const directoryPathways = data?.pathways || [];
+  const directoryLocations = data?.locations ?? EMPTY_LOCATIONS;
+  const directoryNodes = data?.nodes ?? EMPTY_NODES;
+  const directoryPathways = data?.pathways ?? EMPTY_PATHWAYS;
   // The campus boundary is used below for validation and navigation bounds.
   const campusBoundary = echagueCampusBoundary;
 

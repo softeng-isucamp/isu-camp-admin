@@ -61,9 +61,33 @@ function segmentsIntersect(
   return false;
 }
 
+/** Compute axis-aligned bounding box [minLat, maxLat, minLng, maxLng] of a polygon. */
+function polygonBounds(points: readonly MapPoint[]): [number, number, number, number] {
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  for (let i = 0; i < points.length; i += 1) {
+    const [lat, lng] = points[i];
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+    if (lng < minLng) minLng = lng;
+    if (lng > maxLng) maxLng = lng;
+  }
+  return [minLat, maxLat, minLng, maxLng];
+}
+
+function boundsOverlap(
+  a: [number, number, number, number],
+  b: [number, number, number, number],
+): boolean {
+  return a[0] <= b[1] && a[1] >= b[0] && a[2] <= b[3] && a[3] >= b[2];
+}
+
 /** Returns true if two simple polygons overlap in 2D space. */
 export function polygonsOverlap(polyA: MapPoint[], polyB: MapPoint[]): boolean {
   if (polyA.length < 3 || polyB.length < 3) return false;
+  if (!boundsOverlap(polygonBounds(polyA), polygonBounds(polyB))) return false;
 
   // 1. Check if any edge of A intersects any edge of B
   for (let i = 0; i < polyA.length; i++) {

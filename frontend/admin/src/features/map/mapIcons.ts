@@ -2,29 +2,48 @@ import L from "leaflet";
 import type { Location } from "../../types";
 import { locationTypeIconContents } from "../locations/LocationTypeIcon";
 
-export const createLocationPinIcon = (selected = false) =>
-  L.divIcon({
+const locationPinIcons = new Map<boolean, L.DivIcon>();
+export const createLocationPinIcon = (selected = false) => {
+  const existing = locationPinIcons.get(selected);
+  if (existing) return existing;
+  const icon = L.divIcon({
     className: `location-marker-icon ${selected ? "selected" : ""}`,
     html: `<div class="location-icon ${selected ? "selected" : ""}"><span class="location-pin"></span></div>`,
     iconSize: [26, 32],
     iconAnchor: [13, 30],
   });
+  locationPinIcons.set(selected, icon);
+  return icon;
+};
 
-export const createIndoorLocationIcon = (type: Location["type"], selected = false) =>
-  L.divIcon({
+const indoorLocationIcons = new Map<string, L.DivIcon>();
+export const createIndoorLocationIcon = (type: Location["type"], selected = false) => {
+  const key = `${type}:${selected ? "1" : "0"}`;
+  const existing = indoorLocationIcons.get(key);
+  if (existing) return existing;
+  const icon = L.divIcon({
     className: `indoor-location-marker-icon type-${type.toLowerCase()}${selected ? " selected" : ""}`,
     html: `<span class="indoor-location-pin"><span class="indoor-location-type-symbol"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${locationTypeIconContents(type)}</svg></span></span>`,
     iconSize: [36, 44],
     iconAnchor: [18, 40],
   });
+  indoorLocationIcons.set(key, icon);
+  return icon;
+};
 
-export const createNodeIcon = (selected = false) =>
-  L.divIcon({
+const nodeIcons = new Map<boolean, L.DivIcon>();
+export const createNodeIcon = (selected = false) => {
+  const existing = nodeIcons.get(selected);
+  if (existing) return existing;
+  const icon = L.divIcon({
     className: `route-node-icon ${selected ? "selected" : ""}`,
     html: `<div class="route-icon ${selected ? "selected" : ""}"></div>`,
     iconSize: [18, 18],
     iconAnchor: [9, 9],
   });
+  nodeIcons.set(selected, icon);
+  return icon;
+};
 
 const pointIcons = new Map<boolean, L.DivIcon>();
 export const createPointIcon = (selected = false) => {

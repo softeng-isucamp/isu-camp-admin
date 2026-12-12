@@ -79,11 +79,45 @@ export function RouteNodePlacePanel({
           : "Click the map to position this Route Node."}
       </div>
       <label className="block text-xs font-semibold text-[#3f4941]">Latitude
-        <input aria-label="Placement latitude" aria-invalid={Boolean(rangeIssues.latitude)} aria-describedby="placement-latitude-note" type="number" step="any" min={-90} max={90} value={pointTool.position?.[0] ?? ""} onChange={(e) => pointTool.editPosition([Number(e.target.value), pointTool.position?.[1] ?? campusCenter[1]])} className={`mt-1 w-full rounded-lg border px-2 py-1.5 text-xs ${rangeIssues.latitude ? "border-red-400" : "border-[#dbe0e2]"}`} />
+        <input
+          aria-label="Placement latitude"
+          aria-invalid={Boolean(rangeIssues.latitude)}
+          aria-describedby="placement-latitude-note"
+          type="number"
+          step="any"
+          min={-90}
+          max={90}
+          value={pointTool.position?.[0] ?? ""}
+          onChange={(e) => {
+            const raw = e.target.value;
+            if (!raw.trim()) return;
+            const parsed = Number(raw);
+            if (!Number.isFinite(parsed)) return;
+            pointTool.editPosition([parsed, pointTool.position?.[1] ?? campusCenter[1]]);
+          }}
+          className={`mt-1 w-full rounded-lg border px-2 py-1.5 text-xs ${rangeIssues.latitude ? "border-red-400" : "border-[#dbe0e2]"}`}
+        />
         <span id="placement-latitude-note" className={`mt-0.5 block text-[10px] ${rangeIssues.latitude ? "text-red-700" : "font-normal text-[#526359]"}`} role={rangeIssues.latitude ? "alert" : undefined}>{rangeIssues.latitude ?? LATITUDE_HINT}</span>
       </label>
       <label className="mt-2 block text-xs font-semibold text-[#3f4941]">Longitude
-        <input aria-label="Placement longitude" aria-invalid={Boolean(rangeIssues.longitude)} aria-describedby="placement-longitude-note" type="number" step="any" min={-180} max={180} value={pointTool.position?.[1] ?? ""} onChange={(e) => pointTool.editPosition([pointTool.position?.[0] ?? campusCenter[0], Number(e.target.value)])} className={`mt-1 w-full rounded-lg border px-2 py-1.5 text-xs ${rangeIssues.longitude ? "border-red-400" : "border-[#dbe0e2]"}`} />
+        <input
+          aria-label="Placement longitude"
+          aria-invalid={Boolean(rangeIssues.longitude)}
+          aria-describedby="placement-longitude-note"
+          type="number"
+          step="any"
+          min={-180}
+          max={180}
+          value={pointTool.position?.[1] ?? ""}
+          onChange={(e) => {
+            const raw = e.target.value;
+            if (!raw.trim()) return;
+            const parsed = Number(raw);
+            if (!Number.isFinite(parsed)) return;
+            pointTool.editPosition([pointTool.position?.[0] ?? campusCenter[0], parsed]);
+          }}
+          className={`mt-1 w-full rounded-lg border px-2 py-1.5 text-xs ${rangeIssues.longitude ? "border-red-400" : "border-[#dbe0e2]"}`}
+        />
         <span id="placement-longitude-note" className={`mt-0.5 block text-[10px] ${rangeIssues.longitude ? "text-red-700" : "font-normal text-[#526359]"}`} role={rangeIssues.longitude ? "alert" : undefined}>{rangeIssues.longitude ?? LONGITUDE_HINT}</span>
       </label>
       <div className="flex items-center gap-2 mt-4">

@@ -120,6 +120,9 @@ export function MapEditor() {
       queryClient.invalidateQueries({ queryKey: ["locations"] }),
     ]);
   }, [queryClient]);
+  const refreshMapOnly = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: ["map"] });
+  }, [queryClient]);
 
   const completeToolDraft = (toolType: Exclude<ToolType, "select">) => {
     const completionHandlers: Record<Exclude<ToolType, "select">, () => void> = {
@@ -152,7 +155,7 @@ export function MapEditor() {
     saving,
     network: { directoryPathways, directoryNodes, nodes: currentNodes, campusBoundary },
     selectedPathId: selected?.type === "pathway" ? selected.id : null,
-    refreshMapData,
+    refreshMapData: refreshMapOnly,
     onError: setError,
   });
   const {
@@ -197,7 +200,7 @@ export function MapEditor() {
     overlay,
     saving,
     context: { buildings: currentBuildings, locations: currentLocations, nodes: currentNodes, campusBoundary },
-    refreshMapData,
+    refreshMapData: refreshMapOnly,
     onError: setError,
     editorContext: { mode, selected },
   });
@@ -222,8 +225,13 @@ export function MapEditor() {
     { mode, movingId: pointTool.movingId },
   );
 
-  const displaysOsmOverlays = [...currentBuildings, ...currentLocations, ...currentNodes, ...currentPathways]
-    .some((item) => item.source?.provider === "OpenStreetMap");
+  const displaysOsmOverlays = useMemo(
+    () => currentBuildings.some((item) => item.source?.provider === "OpenStreetMap")
+      || currentLocations.some((item) => item.source?.provider === "OpenStreetMap")
+      || currentNodes.some((item) => item.source?.provider === "OpenStreetMap")
+      || currentPathways.some((item) => item.source?.provider === "OpenStreetMap"),
+    [currentBuildings, currentLocations, currentNodes, currentPathways],
+  );
   const navigationBounds = useMemo(() => {
     const bounds = paddedCampusBounds(campusBoundary);
     return [[bounds.south, bounds.west], [bounds.north, bounds.east]] as [[number, number], [number, number]];
@@ -258,7 +266,7 @@ export function MapEditor() {
     saving,
     context: { buildings: currentBuildings, locations: currentLocations, campusBoundary },
     onNodeSaved: overlay.putNode,
-    refreshMapData,
+    refreshMapData: refreshMapOnly,
     onError: setError,
   });
   const { moveDistanceMeters, movingOutsideBoundary } = pointTool;

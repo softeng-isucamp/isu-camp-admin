@@ -34,7 +34,16 @@ export function useRouteNodeFrame(selectedNode: RouteNode | undefined, {
   const [original, setOriginal] = useState<RouteNode | null>(null);
 
   const frame = selectedNode && draft?.id === selectedNode.id ? draft : selectedNode;
-  const dirty = Boolean(draft && original && JSON.stringify(draft) !== JSON.stringify(original));
+  const dirty = Boolean(
+    draft && original && (
+      draft.name !== original.name
+      || draft.nodeType !== original.nodeType
+      || (draft.associatedPlaceId ?? null) !== (original.associatedPlaceId ?? null)
+      || draft.lat !== original.lat
+      || draft.lng !== original.lng
+      || draft.status !== original.status
+    ),
+  );
 
   /** Starts a clean frame for a node; null clears it. */
   const load = (node: RouteNode | null) => {
@@ -64,15 +73,12 @@ export function useRouteNodeFrame(selectedNode: RouteNode | undefined, {
     const persisted = result.node;
     onNodeSaved(persisted);
     load(persisted);
-    try {
-      await refreshMapData();
-      onError("");
-    } catch (cause) {
+    onError("");
+    saving.endSaving();
+    void refreshMapData().catch((cause) => {
       reportError(cause);
       onError(REFRESH_FAILED);
-    } finally {
-      saving.endSaving();
-    }
+    });
   };
 
   const cancel = () => {
