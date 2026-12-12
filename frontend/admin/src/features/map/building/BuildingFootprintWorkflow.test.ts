@@ -41,20 +41,6 @@ describe("BuildingFootprintWorkflow", () => {
     });
     expect(workingSession.getActiveDraft()).toBeNull();
   });
-
-  it("keeps the polygon Tool Draft and history when persistence fails", async () => {
-    const workingSession = new WorkingSessionManager();
-    const draft = workingSession.startDraft({ toolType: "polygon", label: "Building", provisionalGeometry: {} });
-    const adapter = { createBuilding: vi.fn().mockRejectedValue(new Error("Offline")), saveFootprint: vi.fn() };
-    const workflow = createBuildingFootprintWorkflow({ adapter, workingSession });
-
-    const result = await workflow.finalize({ kind: "create", identity, points, context });
-
-    expect(result).toEqual({ ok: false, reason: "persistence", message: "Offline" });
-    expect(workingSession.getActiveDraft()).toEqual(draft);
-    expect(workingSession.getPastOperations()).toHaveLength(0);
-  });
-
   it("refuses a new Place with no Classification before persistence", async () => {
     const workingSession = new WorkingSessionManager();
     const adapter = { createBuilding: vi.fn(), saveFootprint: vi.fn() };

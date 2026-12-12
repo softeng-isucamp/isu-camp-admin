@@ -281,15 +281,13 @@ On a delete, the **permission is checked before the password confirmation** — 
 
 ### Operations, not request verbs
 
-Two routes are judged on what the operation *is* rather than on which records it happens to write:
+Some routes are judged on what the operation *is* rather than on which records it happens to write:
 
 - **`PATCH /api/map/buildings/:id/indoor-locations/:id`** needs `add` to give an indoor location its first marker and `edit` to move or clear one it already has. Which of the two it is comes from the marker's **stored coordinates**, so a client cannot pick the permission it is judged against.
 
-- **`PUT /api/pathways/:id/points`** replaces a pathway's whole point sequence as one `edit`, in one transaction. Reshaping a pathway stores new vertex records and drops old ones; reconciled one vertex at a time it reached the server as an add, an edit and a delete, so an administrator who may edit the network could only drag a shape that kept its vertex count — and a refusal partway through left the pathway with half of its new shape. Creating a pathway carries its vertices in the same request (`POST /api/pathways`), so that stays one `add`, and Create Junction / Convert to Route Node (`POST /api/pathways/:id/convert-point`) is one `add` including the graph rewiring it requires.
+- Creating a pathway carries its vertices in the same request (`POST /api/pathways`), so that stays one `add`, and Create Junction / Convert to Route Node (`POST /api/pathways/:id/convert-point`) is one `add` including the graph rewiring it requires.
 
 `POST /api/map/save` is checked **per change in the payload**, before the first one is applied: one refused change refuses the whole save, and the message names it (`You don't have permission to change the Engineering Hall footprint. Ask a superadmin.`). Everything that route can apply is a change to a record that already exists, so every change in it is an `edit`; an empty draft asks for nothing and needs nothing.
-
-`POST /api/map/publish` is open to every active administrator and none of the four gates it: publishing promotes work that is already saved, and the saving is what each permission was checked on.
 
 Apply `migrations/20261024_add_admin_permissions.sql` before using any of this.
 

@@ -71,15 +71,6 @@ describe("preparing a chosen photo", () => {
     // The decoded image is released whether or not the encoding worked.
     expect(bitmap.close).toHaveBeenCalled();
   });
-
-  it("renames a re-encoded photo so the extension matches its bytes", async () => {
-    stubImaging();
-
-    const prepared = await preparePhoto(photoOf("Front View.png", "image/png", 8 * 1024 * 1024));
-
-    expect(prepared.file.name).toBe("Front View.jpg");
-  });
-
   it("gives up pixels when lowering quality alone is not enough", async () => {
     // Four bytes a pixel: no quality setting fits at the first size, so the
     // long edge has to come down as well.

@@ -28,12 +28,6 @@ ASSIGNABLE_CLASSIFICATIONS = (
 
 PLACE_CLASSIFICATIONS = set(ASSIGNABLE_CLASSIFICATIONS) | {LEGACY_CLASSIFICATION}
 
-# Which classifications may hold indoor Locations. Legacy Places may until
-# Phase 3, which is why it is in here. The authority for the rest is
-# ``building_type.can_contain_locations``; this is the same answer without a
-# query, for the paths that only have a DTO's type string to go on.
-CAN_CONTAIN_LOCATIONS = {"College", "Campus Services", LEGACY_CLASSIFICATION}
-
 # Worded once and shared, because the two route modules validate the same
 # rules and a caller should not get two spellings of one refusal.
 PARENT_MUST_HOLD_LOCATIONS = (

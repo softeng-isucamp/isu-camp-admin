@@ -23,11 +23,6 @@ export const echagueCampusBoundary: MapPoint[] = [
 ];
 
 export const campusBoundaryPaddingMeters = 100;
-
-export function formatBoundaryCandidate(points: MapPoint[]): string {
-  return `ISU_ECHAGUE_BOUNDARY_CANDIDATE=${JSON.stringify(points)}`;
-}
-
 const metersPerDegree = 111_320;
 
 export function pointInPolygon(point: MapPoint, polygon: MapPoint[]): boolean {

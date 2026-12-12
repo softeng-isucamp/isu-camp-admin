@@ -63,8 +63,6 @@ export function useFeedback() {
   return { messages, report, reportSuccess, reportError, reportInfo, dismiss, clear };
 }
 
-export type Feedback = ReturnType<typeof useFeedback>;
-
 const toneIcons: Record<FeedbackTone, string> = {
   success: "✓",
   error: "!",

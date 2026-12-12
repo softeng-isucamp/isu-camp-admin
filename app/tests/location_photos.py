@@ -57,25 +57,6 @@ def test_gallery_keeps_existing_cover_when_appending_and_changes_it_when_selecte
     assert session.added[0].is_cover is True
 
 
-def test_an_indoor_location_is_routed_to_its_own_photo_table(monkeypatch):
-    """A Building and a Location with the same id write to different tables."""
-    session = Session()
-    monkeypatch.setattr(gallery, "list_photos", lambda record: [])
-    monkeypatch.setattr(gallery, "BuildingPhoto", Photo)
-    monkeypatch.setattr(gallery, "LocationPhoto", Photo)
-    monkeypatch.setattr(gallery.db, "session", session)
-
-    assert gallery.gallery_of(Building(building_id=7))[:2] == (Photo, "building_id")
-    assert gallery.gallery_of(Location(location_id=7))[:2] == (Photo, "location_id")
-
-    assert gallery.apply_gallery(
-        Location(location_id=7),
-        gallery.GalleryChange([("front.png", "image/png", b"front")], [], None),
-    ) is None
-    assert session.added[0].location_id == 7
-    assert not hasattr(session.added[0], "building_id")
-
-
 def test_the_single_photo_field_is_read_as_a_cover_upload():
     app = Flask(__name__)
     with app.test_request_context("/locations/1", method="PUT", data={

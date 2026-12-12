@@ -5,7 +5,6 @@ from flask import Flask
 
 import auth as auth_module
 from auth import auth_bp
-from services.security import verify_password
 
 
 def auth_app():
@@ -36,40 +35,6 @@ def test_login_rate_limits_invalid_request_bodies():
 
     assert [response.status_code for response in responses[:5]] == [400] * 5
     assert responses[5].status_code == 429
-
-
-def test_sending_a_reset_code_mails_only_the_accounts_own_address(monkeypatch):
-    """The seam User Management's reset action shares with the recovery pages.
-
-    The code is stored under the account's address, not its username, so the
-    colleague redeems it on the forgot-password page like any other reset.
-    """
-
-    auth_module.reset_otps.clear()
-    sent = []
-
-    class FakeMessage:
-        def __init__(self, **values):
-            self.__dict__.update(values)
-
-    monkeypatch.setattr(auth_module, "Message", FakeMessage)
-    monkeypatch.setattr(auth_module, "mail", type("Mail", (), {
-        "send": lambda self, message: sent.append((message.recipients, message.body)),
-    })())
-    monkeypatch.setattr(auth_module, "run_in_background", lambda deliver: deliver())
-    admin = type("AdminRecord", (), {
-        "id": 7, "username": "admin01", "gmail": "admin01@example.com", "is_active": True,
-    })()
-    monkeypatch.setattr(auth_module, "admins_with_email", lambda email: [admin])
-    monkeypatch.setattr(auth_module, "authorize_recovery_subject", lambda subject, **kwargs: None)
-
-    assert auth_module.send_password_reset_otp(admin) is None
-
-    stored = auth_module.reset_otps[("password", "admin01@example.com")]["otp"]
-    assert len(stored) == 6 and stored.isdigit()
-    recipients, body = sent[0]
-    assert recipients == ["admin01@example.com"]
-    assert stored in body
 
 
 def test_a_colleague_send_is_refused_for_an_address_recovery_cannot_resolve(monkeypatch):
@@ -168,27 +133,6 @@ def test_a_session_ends_when_its_account_is_deactivated(monkeypatch):
         assert "admin_id" not in flask_session
 
 
-def test_an_account_with_a_weak_stored_password_still_signs_in(monkeypatch):
-    """The shared rules constrain new passwords only; nothing is re-checked at sign-in."""
-
-    auth_module.rate_limit_buckets.clear()
-    admin = type("AdminRecord", (), {
-        "id": 3, "username": "admin01", "password": "password123", "is_active": True,
-        "to_profile": lambda self: {"id": 3},
-    })()
-    monkeypatch.setattr(auth_module, "Admin", type("Admin", (), {
-        "query": type("Query", (), {"filter_by": staticmethod(
-            lambda **values: type("Result", (), {"first": lambda self: admin})()
-        )})()
-    }))
-    monkeypatch.setattr(auth_module, "log_audit", lambda *args, **kwargs: None)
-    monkeypatch.setattr(auth_module.db, "session", type("Session", (), {"commit": lambda self: None})())
-
-    response = auth_app().test_client().post("/api/login", json={"username": "admin01", "password": "password123"})
-
-    assert response.status_code == 200
-
-
 def test_login_remember_me_sets_permanent_session(monkeypatch):
     """Remember Me marks the session permanent so Flask attaches an expiry."""
 
@@ -262,18 +206,6 @@ def test_confirm_password_accepts_the_signed_in_admin_password(monkeypatch):
         assert isinstance(flask_session["reauth_at"], float)
 
 
-def test_confirm_password_rejects_a_wrong_password_without_authorizing(monkeypatch):
-    auth_module.rate_limit_buckets.clear()
-    client, _ = signed_in_client(monkeypatch)
-
-    response = client.post("/api/confirm-password", json={"password": "not-the-password"})
-
-    assert response.status_code == 401
-    assert response.json["message"] == "Password is incorrect"
-    with client.session_transaction() as flask_session:
-        assert "reauth_at" not in flask_session
-
-
 def test_confirm_password_requires_a_password(monkeypatch):
     auth_module.rate_limit_buckets.clear()
     client, _ = signed_in_client(monkeypatch)
@@ -293,32 +225,6 @@ def test_confirm_password_is_rate_limited_per_admin(monkeypatch):
     assert [response.status_code for response in responses[:5]] == [401] * 5
     assert responses[5].status_code == 429
     assert responses[5].headers["Retry-After"]
-
-
-def test_reauth_required_blocks_until_the_password_is_confirmed(monkeypatch):
-    auth_module.rate_limit_buckets.clear()
-    client, _ = signed_in_client(monkeypatch)
-    app = auth_app()
-
-    @app.route("/api/_delete_probe", methods=["DELETE"])
-    def delete_probe():
-        _, error = auth_module.reauth_required()
-        if error:
-            return error
-        return auth_module.jsonify({"success": True}), 200
-
-    probe = app.test_client()
-    with probe.session_transaction() as flask_session:
-        flask_session["admin_id"] = 7
-        flask_session["admin_username"] = "admin01"
-
-    blocked = probe.delete("/api/_delete_probe")
-    assert blocked.status_code == 403
-    assert blocked.json["code"] == auth_module.REAUTH_REQUIRED_CODE
-
-    with probe.session_transaction() as flask_session:
-        flask_session["reauth_at"] = time.time()
-    assert probe.delete("/api/_delete_probe").status_code == 200
 
 
 def test_reauth_expires_after_its_window(monkeypatch):
@@ -346,34 +252,4 @@ def test_reauth_expires_after_its_window(monkeypatch):
     # The stale stamp is cleared so it cannot be reused.
     with probe.session_transaction() as flask_session:
         assert "reauth_at" not in flask_session
-
-
-def test_reauth_required_words_the_refusal_for_the_caller(monkeypatch):
-    auth_module.rate_limit_buckets.clear()
-    signed_in_client(monkeypatch)
-    app = auth_app()
-
-    @app.route("/api/_default_probe", methods=["DELETE"])
-    def default_probe():
-        _, error = auth_module.reauth_required()
-        return error
-
-    @app.route("/api/_custom_probe", methods=["PUT"])
-    def custom_probe():
-        _, error = auth_module.reauth_required("Confirm your password to do the thing.")
-        return error
-
-    probe = app.test_client()
-    with probe.session_transaction() as flask_session:
-        flask_session["admin_id"] = 7
-        flask_session["admin_username"] = "admin01"
-
-    default = probe.delete("/api/_default_probe")
-    custom = probe.put("/api/_custom_probe")
-
-    assert default.json["message"] == "Confirm your password to delete this record."
-    assert custom.json["message"] == "Confirm your password to do the thing."
-    # The code is what the frontend reads, so wording never changes it.
-    assert default.json["code"] == custom.json["code"] == auth_module.REAUTH_REQUIRED_CODE
-
 

@@ -42,7 +42,7 @@ export function MapLegend({ yieldToInspector = false }: MapLegendProps) {
           aria-label={minimized ? "Expand map legend" : "Minimize map legend"}
           aria-expanded={!minimized}
           onClick={toggle}
-          className="grid h-6 w-6 place-items-center rounded-full text-base leading-none text-[#3f4941] hover:bg-[#edf3ef]"
+          className="grid h-6 w-6 place-items-center rounded-full text-base leading-none text-[#3f4941] hover:bg-[#edf3ef] press"
         >
           <span aria-hidden="true">{minimized ? "+" : "−"}</span>
         </button>

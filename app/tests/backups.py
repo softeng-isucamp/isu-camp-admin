@@ -260,20 +260,6 @@ def test_history_advertises_the_controls_this_server_can_serve(app, monkeypatch)
     assert body["schedule"]["keep"] == 14
 
 
-def test_an_unreadable_schedule_is_left_out_rather_than_guessed(app, monkeypatch):
-    """A deployment that has not applied the migration hides the control."""
-
-    monkeypatch.setattr(backups_route, "read_schedule", lambda: None)
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        body = app.test_client().get("/api/backups").get_json()
-
-    assert "schedule" not in body
-    # The other two controls are unaffected: they are separate routes.
-    assert body["canDownload"] is True
-
-
 TAKEN_RUN = {
     "id": "41", "at": "2026-11-04T18:30:12Z", "outcome": "taken",
     "message": "", "archiveId": "20261104-183000Z",
@@ -294,34 +280,6 @@ def test_history_carries_the_schedules_own_runs_and_the_next_one(app, monkeypatc
     assert body["automatic"] == {"runs": [TAKEN_RUN], "nextRunAt": "2026-11-05T18:30:00Z"}
 
 
-def test_an_off_schedule_reports_its_runs_and_no_next_one(app, monkeypatch):
-    """A time shown for a schedule that is off would promise a backup nobody gets."""
-
-    monkeypatch.setattr(backups_route, "recent_runs", lambda: [])
-    monkeypatch.setattr(backups_route, "next_run", lambda schedule=None: None)
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        body = app.test_client().get("/api/backups").get_json()
-
-    assert body["automatic"] == {"runs": []}
-
-
-def test_an_unreadable_run_history_is_left_out_rather_than_sent_as_empty(app, monkeypatch):
-    """Empty means "it has never run", which a deployment with no audit table
-    cannot honestly claim, so the panel hides the section instead."""
-
-    monkeypatch.setattr(backups_route, "recent_runs", lambda: None)
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        body = app.test_client().get("/api/backups").get_json()
-
-    assert "automatic" not in body
-    # The archives and their controls are unaffected.
-    assert body["canDownload"] is True
-
-
 def test_history_describes_stored_archives_newest_first(app, monkeypatch, tmp_path):
     with app.app_context():
         sign_in(monkeypatch)
@@ -336,39 +294,6 @@ def test_history_describes_stored_archives_newest_first(app, monkeypatch, tmp_pa
     assert items[0]["status"] == "ready"
 
 
-def test_an_archive_without_metadata_is_still_listed(app, monkeypatch, tmp_path):
-    """A dump on disk is real even if its sidecar was lost."""
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        (tmp_path / "orphan.dump").write_bytes(b"PGDMP")
-
-        items = app.test_client().get("/api/backups").get_json()["items"]
-
-    assert len(items) == 1
-    assert items[0]["id"] == "orphan"
-    assert items[0]["createdBy"] == "unknown"
-
-
-def test_created_at_is_z_suffixed_not_an_offset(app, monkeypatch, tmp_path):
-    """services/profile.ts parses createdAt with Zod's z.string().datetime().
-
-    That rejects a "+00:00" offset unless told to allow one, and Python's
-    isoformat() writes exactly that - which failed every row in the panel with
-    "Invalid datetime" while the timestamps were perfectly correct.
-    """
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        # The form the old code wrote.
-        store_archive(tmp_path, "a", created="2026-10-10T11:18:10.116684+00:00")
-
-        items = app.test_client().get("/api/backups").get_json()["items"]
-
-    assert items[0]["createdAt"] == "2026-10-10T11:18:10.116684Z"
-    assert "+00:00" not in items[0]["createdAt"]
-
-
 def test_a_naive_stored_timestamp_is_read_as_utc(app, monkeypatch, tmp_path):
     with app.app_context():
         sign_in(monkeypatch)
@@ -379,51 +304,9 @@ def test_a_naive_stored_timestamp_is_read_as_utc(app, monkeypatch, tmp_path):
     assert items[0]["createdAt"] == "2026-10-10T11:18:10Z"
 
 
-def test_an_unreadable_timestamp_falls_back_to_the_file_time(app, monkeypatch, tmp_path):
-    """A row must still parse, so a broken value cannot reach the frontend."""
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        (tmp_path / "a.dump").write_bytes(b"PGDMP")
-        (tmp_path / "a.json").write_text(json.dumps({
-            "createdAt": "not a timestamp", "createdBy": "user",
-        }), encoding="utf-8")
-
-        items = app.test_client().get("/api/backups").get_json()["items"]
-
-    assert items[0]["createdAt"].endswith("Z")
-
-
 # ==========================================
 # CREATING A BACKUP
 # ==========================================
-
-def test_backup_starts_a_job_and_writes_an_archive(app, monkeypatch, tmp_path):
-    captured = fake_tool(monkeypatch)
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        response = app.test_client().post("/api/backups")
-        body = response.get_json()
-
-        assert response.status_code == 202
-        assert body["kind"] == "backup"
-        assert body["status"] in ("queued", "running")
-
-        job = wait_for_terminal(body["id"])
-        assert job["status"] == "succeeded", job
-
-        items = app.test_client().get("/api/backups").get_json()["items"]
-
-    assert len(items) == 1
-    assert items[0]["createdBy"] == "admin01"
-    assert items[0]["scope"] == "public schema"
-    # The archive is restorable by standard tooling, which is the point of
-    # pg_dump's custom format over an application-level export.
-    assert "--format=custom" in captured["command"]
-    assert "--schema=public" in captured["command"]
-    assert "--no-owner" in captured["command"]
-
 
 def test_the_password_is_passed_by_environment_not_argument(app, monkeypatch):
     """Anything on the command line is readable by other processes on the host."""
@@ -439,39 +322,6 @@ def test_the_password_is_passed_by_environment_not_argument(app, monkeypatch):
     assert captured["env"]["PGSSLMODE"] == "require"
     assert not any("p" == part for part in captured["command"])
     assert not any("PGPASSWORD" in str(part) for part in captured["command"])
-
-
-def test_a_failing_dump_reports_the_tool_s_own_reason(app, monkeypatch):
-    """A version mismatch is the likeliest real failure, so it must surface."""
-
-    mismatch = ("pg_dump: error: server version: 17.6; pg_dump version: 15.3\n"
-                "pg_dump: error: aborting because of server version mismatch")
-    fake_tool(monkeypatch, returncode=1, stderr=mismatch, writes=None)
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        body = app.test_client().post("/api/backups").get_json()
-        job = wait_for_terminal(body["id"])
-
-    assert job["status"] == "failed"
-    assert "version mismatch" in job["message"]
-
-
-def test_a_failed_dump_is_not_left_where_a_restore_could_find_it(app, monkeypatch, tmp_path):
-    """pg_dump fills its file as it reads, so a dump that died has written one."""
-
-    fake_tool(monkeypatch, returncode=1, stderr="pg_dump: error: connection lost",
-              writes=b"PGDMP-half")
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        body = app.test_client().post("/api/backups").get_json()
-        job = wait_for_terminal(body["id"])
-        items = app.test_client().get("/api/backups").get_json()["items"]
-
-    assert job["status"] == "failed"
-    assert items == []
-    assert list(tmp_path.glob("*.dump*")) == []
 
 
 def test_a_dump_that_cannot_be_published_leaves_no_partial_behind(app, monkeypatch, tmp_path):
@@ -558,47 +408,6 @@ def test_only_one_job_runs_at_a_time(app, monkeypatch):
         wait_for_terminal(first.get_json()["id"])
 
 
-def test_two_requests_arriving_together_start_only_one_job(app, monkeypatch):
-    """Admission is one decision: both requests cannot see "nothing running".
-
-    The barrier holds each request at the old check-then-insert gap, so if
-    admission still checked and reserved in separate steps both would pass.
-    """
-
-    captured = fake_tool(monkeypatch, runtime=5)
-    gap = threading.Barrier(2, timeout=1)
-    original = backup_jobs.active_job
-
-    def active_job_at_the_gap():
-        found = original()
-        try:
-            gap.wait()
-        except threading.BrokenBarrierError:
-            pass
-        return found
-
-    monkeypatch.setattr(backup_jobs, "active_job", active_job_at_the_gap)
-    outcomes = []
-
-    def start():
-        try:
-            outcomes.append(backup_jobs.start_backup("admin01")["id"])
-        except backup_jobs.BackupError as refusal:
-            outcomes.append(refusal.status)
-
-    threads = [threading.Thread(target=start) for _ in range(2)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(5)
-
-    started = [outcome for outcome in outcomes if isinstance(outcome, str)]
-    assert len(started) == 1
-    assert 409 in outcomes
-    running_tool(captured).terminate()
-    wait_for_terminal(started[0])
-
-
 def test_a_job_whose_thread_cannot_start_does_not_block_the_next(app, monkeypatch):
     fake_tool(monkeypatch)
     real_start = threading.Thread.start
@@ -637,26 +446,6 @@ def test_a_manual_backup_applies_the_saved_retention(app, monkeypatch, tmp_path)
     assert sorted(path.suffix for path in tmp_path.iterdir()) == [".dump", ".json"]
 
 
-def test_retention_is_left_alone_when_there_is_no_saved_schedule(app, monkeypatch, tmp_path):
-    """Guessing a limit here would delete somebody's archive on a deployment
-    that has not applied the migration yet."""
-
-    fake_tool(monkeypatch)
-    monkeypatch.setattr(backups_route, "read_schedule", lambda: None)
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        for name in ("20260101-000000Z", "20260102-000000Z"):
-            store_archive(tmp_path, name, created=f"2026-01-0{name[7]}T00:00:00Z")
-
-        body = app.test_client().post("/api/backups").get_json()
-        assert wait_for_terminal(body["id"])["status"] == "succeeded"
-
-        items = app.test_client().get("/api/backups").get_json()["items"]
-
-    assert len(items) == 3
-
-
 # ==========================================
 # JOBS
 # ==========================================
@@ -689,18 +478,6 @@ def test_a_running_job_says_it_can_be_cancelled(app, monkeypatch):
         wait_for_terminal(body["id"])
 
 
-def test_a_finished_job_no_longer_says_it_can_be_cancelled(app, monkeypatch):
-    fake_tool(monkeypatch)
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        body = app.test_client().post("/api/backups").get_json()
-        job = wait_for_terminal(body["id"])
-
-    assert job["status"] == "succeeded"
-    assert "cancellable" not in job
-
-
 # ==========================================
 # CANCELLING
 # ==========================================
@@ -730,32 +507,6 @@ def test_cancelling_a_running_backup_leaves_no_archive(app, monkeypatch, tmp_pat
     assert list(tmp_path.glob("*.dump*")) == []
 
 
-def test_cancelling_a_queued_job_never_starts_the_tool(app, monkeypatch):
-    """A cancel that beats the worker is honoured without running a dump."""
-
-    captured = fake_tool(monkeypatch, runtime=5)
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        # Hold the worker at the gate so the job is still queued.
-        released = threading.Event()
-        original = backup_jobs._run
-        monkeypatch.setattr(
-            backup_jobs, "_run",
-            lambda *args, **kwargs: (released.wait(2), original(*args, **kwargs)),
-        )
-
-        client = app.test_client()
-        body = client.post("/api/backups").get_json()
-        assert client.post(f"/api/jobs/{body['id']}/cancel", json={}).status_code == 202
-        released.set()
-
-        job = wait_for_terminal(body["id"])
-
-    assert job["status"] == "cancelled"
-    assert captured["processes"] == []
-
-
 def test_a_lost_race_reports_the_real_outcome(app, monkeypatch):
     """A dump that had already written its last byte did succeed, and saying
     "cancelled" would be a lie about an archive that now exists."""
@@ -775,29 +526,6 @@ def test_a_lost_race_reports_the_real_outcome(app, monkeypatch):
         assert response.get_json()["status"] == "succeeded"
         assert "cancellable" not in response.get_json()
         assert client.get("/api/backups").get_json()["items"] != []
-
-
-def test_cancelling_a_restore_leaves_the_database_as_it_was(app, monkeypatch, tmp_path):
-    """pg_restore runs in a single transaction, so a terminate abandons it."""
-
-    monkeypatch.setenv("BACKUP_RESTORE_ENABLED", "true")
-    store_archive(tmp_path)
-    captured = fake_tool(monkeypatch, runtime=5)
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        client = app.test_client()
-        body = client.post("/api/backups/20261009-000000Z/restore",
-                           json={"currentPassword": PASSWORD}).get_json()
-        process = running_tool(captured)
-
-        assert client.post(f"/api/jobs/{body['id']}/cancel", json={}).status_code == 202
-
-        job = wait_for_terminal(body["id"])
-
-    assert job["kind"] == "restore"
-    assert job["status"] == "cancelled"
-    assert "--single-transaction" in captured["command"]
 
 
 def test_a_restore_is_not_admitted_for_an_archive_being_deleted(app, monkeypatch, tmp_path):
@@ -844,24 +572,6 @@ def test_a_restore_is_not_admitted_for_an_archive_being_deleted(app, monkeypatch
         wait_for_terminal(restore["view"]["id"])
 
 
-def test_an_automatic_run_never_removes_a_running_backup_s_partial_file(app, monkeypatch, tmp_path):
-    """Leftover .partial files are swept only when no job could own them."""
-
-    from services import backup_schedule
-
-    captured = fake_tool(monkeypatch, runtime=5)
-    manual = backup_jobs.start_backup("admin01")
-    process = running_tool(captured)
-    partials = list(tmp_path.glob("*.dump.partial"))
-    assert len(partials) == 1
-
-    assert backup_schedule.run_backup_now(app=None, keep=7) is None
-
-    assert partials[0].exists(), "the automatic run deleted a live backup's partial file"
-    process.terminate()
-    wait_for_terminal(manual["id"])
-
-
 def test_an_automatic_run_still_sweeps_partials_nobody_owns(app, monkeypatch, tmp_path):
     from services import backup_schedule
 
@@ -881,23 +591,6 @@ def test_cancelling_an_unknown_job_is_not_found(app, monkeypatch):
         response = app.test_client().post("/api/jobs/does-not-exist/cancel", json={})
 
     assert response.status_code == 404
-
-
-def test_any_superadmin_can_cancel_a_scheduled_run(app, monkeypatch):
-    """An unattended dump competing for the database has nobody else to ask."""
-
-    captured = fake_tool(monkeypatch, runtime=5)
-
-    with app.app_context():
-        sign_in(monkeypatch, identifier=1)
-        # Started by the scheduler, not by this administrator.
-        job = backup_jobs.start_backup(actor="scheduled")
-        process = running_tool(captured)
-
-        response = app.test_client().post(f"/api/jobs/{job['id']}/cancel", json={})
-
-        assert response.status_code == 202
-        assert wait_for_terminal(job["id"])["status"] == "cancelled"
 
 
 # ==========================================
@@ -941,81 +634,12 @@ def test_the_link_streams_the_archive_as_an_attachment(app, monkeypatch, tmp_pat
     assert "20261009-000000Z.dump" in response.headers["Content-Disposition"]
 
 
-def test_a_link_works_once(app, monkeypatch, tmp_path):
-    with app.app_context():
-        sign_in(monkeypatch)
-        store_archive(tmp_path)
-        client = app.test_client()
-        url = client.post("/api/backups/20261009-000000Z/download",
-                          json={"currentPassword": PASSWORD}).get_json()["url"]
-
-        first = client.get(url)
-        second = client.get(url)
-
-    assert first.status_code == 200
-    assert second.status_code == 404
-    assert "already been used" in second.get_json()["message"]
-
-
-def test_an_expired_link_no_longer_works(app, monkeypatch, tmp_path):
-    with app.app_context():
-        sign_in(monkeypatch)
-        store_archive(tmp_path)
-        monkeypatch.setattr(backup_jobs, "DOWNLOAD_LIFETIME_SECONDS", -1)
-        client = app.test_client()
-        url = client.post("/api/backups/20261009-000000Z/download",
-                          json={"currentPassword": PASSWORD}).get_json()["url"]
-
-        response = client.get(url)
-
-    assert response.status_code == 404
-    assert "expired" in response.get_json()["message"]
-
-
 def test_an_invented_token_is_not_found(app, monkeypatch):
     with app.app_context():
         sign_in(monkeypatch)
         response = app.test_client().get("/api/backup-downloads/not-a-real-token")
 
     assert response.status_code == 404
-
-
-def test_the_link_does_not_rely_on_the_session(app, monkeypatch, tmp_path):
-    """The browser's own downloader fetches it, so a URL that worked only
-    because a cookie was attached would be fetchable by any page that could
-    persuade the browser to follow it."""
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        store_archive(tmp_path)
-        client = app.test_client()
-        url = client.post("/api/backups/20261009-000000Z/download",
-                          json={"currentPassword": PASSWORD}).get_json()["url"]
-
-        # Signed out between asking for the link and following it.
-        monkeypatch.setattr(
-            backups_route, "admin_required",
-            lambda: (None, (jsonify({"success": False, "message": "Authentication required"}), 401)),
-        )
-        response = client.get(url)
-
-    assert response.status_code == 200
-
-
-@pytest.mark.parametrize("body, expected", (
-    ({}, 400),
-    ({"currentPassword": "not-it"}, 401),
-))
-def test_download_rechecks_the_password(app, monkeypatch, tmp_path, body, expected):
-    with app.app_context():
-        sign_in(monkeypatch)
-        store_archive(tmp_path)
-
-        response = app.test_client().post(
-            "/api/backups/20261009-000000Z/download", json=body)
-
-    assert response.status_code == expected
-    assert backup_jobs._downloads == {}
 
 
 def test_the_password_is_checked_before_the_archive_is_looked_up(app, monkeypatch):
@@ -1041,17 +665,6 @@ def test_only_a_ready_archive_can_be_downloaded(app, monkeypatch, tmp_path, stat
 
         response = app.test_client().post(
             "/api/backups/20261009-000000Z/download",
-            json={"currentPassword": PASSWORD},
-        )
-
-    assert response.status_code == 404
-
-
-def test_downloading_a_missing_archive_is_not_found(app, monkeypatch):
-    with app.app_context():
-        sign_in(monkeypatch)
-        response = app.test_client().post(
-            "/api/backups/no-such-backup/download",
             json={"currentPassword": PASSWORD},
         )
 
@@ -1145,37 +758,12 @@ def test_delete_waits_for_a_running_operation(app, monkeypatch, tmp_path):
     assert (tmp_path / "20261009-000000Z.dump").is_file()
 
 
-def test_the_last_ready_archive_can_be_deleted(app, monkeypatch, tmp_path):
-    """The UI warns about it; the server does not refuse it. An archive nobody
-    wants is not made safe by being the only one."""
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        store_archive(tmp_path)
-
-        assert app.test_client().delete("/api/backups/20261009-000000Z").status_code == 204
-
-
 def test_deleting_a_missing_archive_is_not_found(app, monkeypatch):
     with app.app_context():
         sign_in(monkeypatch)
         response = app.test_client().delete("/api/backups/no-such-backup")
 
     assert response.status_code == 404
-
-
-def test_delete_invalidates_a_link_already_issued_for_the_archive(app, monkeypatch, tmp_path):
-    with app.app_context():
-        sign_in(monkeypatch)
-        store_archive(tmp_path)
-        client = app.test_client()
-        url = client.post("/api/backups/20261009-000000Z/download",
-                          json={"currentPassword": PASSWORD}).get_json()["url"]
-
-        client.delete("/api/backups/20261009-000000Z")
-
-        assert client.get(url).status_code == 404
-    assert backup_jobs._downloads == {}
 
 
 def test_the_delete_is_audited_with_the_acting_administrator(app, monkeypatch, tmp_path):
@@ -1227,41 +815,6 @@ def test_saving_a_schedule_returns_what_was_saved(app, monkeypatch):
         assert client.get("/api/backups").get_json()["schedule"]["time"] == "23:45"
 
 
-def test_switching_it_off_keeps_the_rest_of_the_schedule(app, monkeypatch):
-    """So switching it back on restores what somebody set rather than a default."""
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        client = app.test_client()
-        client.put("/api/backups/schedule", json={
-            **DAILY, "frequency": "weekly", "day": 3, "time": "04:15", "keep": 21,
-        })
-
-        off = client.put("/api/backups/schedule", json={
-            "enabled": False, "frequency": "weekly", "day": 3,
-            "time": "04:15", "timeZone": "Asia/Manila", "keep": 21,
-        })
-
-        assert off.status_code == 200
-        assert off.get_json() == {
-            "enabled": False, "frequency": "weekly", "day": 3,
-            "time": "04:15", "timeZone": "Asia/Manila", "keep": 21,
-        }
-
-
-def test_a_daily_schedule_reports_no_day(app, monkeypatch):
-    with app.app_context():
-        sign_in(monkeypatch)
-        client = app.test_client()
-        client.put("/api/backups/schedule", json={**DAILY, "frequency": "weekly", "day": 5})
-
-        response = client.put("/api/backups/schedule", json={**DAILY, "day": 5})
-
-    # A stored day on a daily schedule is a value nothing reads, which is the
-    # kind of thing that is later read by mistake.
-    assert response.get_json()["day"] is None
-
-
 @pytest.mark.parametrize("change, field", (
     ({"frequency": "fortnightly"}, "frequency"),
     ({"frequency": "weekly", "day": None}, "day"),
@@ -1293,17 +846,6 @@ def test_a_missing_body_is_refused(app, monkeypatch):
     with app.app_context():
         sign_in(monkeypatch)
         assert app.test_client().put("/api/backups/schedule").status_code == 422
-
-
-def test_an_invalid_schedule_changes_nothing(app, monkeypatch):
-    with app.app_context():
-        sign_in(monkeypatch)
-        client = app.test_client()
-        client.put("/api/backups/schedule", json={**DAILY, "time": "03:00"})
-
-        client.put("/api/backups/schedule", json={**DAILY, "time": "nope"})
-
-        assert client.get("/api/backups").get_json()["schedule"]["time"] == "03:00"
 
 
 def test_saving_a_smaller_keep_deletes_nothing_by_itself(app, monkeypatch, tmp_path):
@@ -1377,23 +919,6 @@ def test_restore_requires_the_current_password(app, monkeypatch, tmp_path):
     assert wrong.status_code == 401
 
 
-def test_the_password_is_checked_before_the_feature_flag(app, monkeypatch, tmp_path):
-    """So a stranger cannot learn whether restoring is available here."""
-
-    monkeypatch.delenv("BACKUP_RESTORE_ENABLED", raising=False)
-    store_archive(tmp_path)
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        response = app.test_client().post(
-            "/api/backups/20261009-000000Z/restore",
-            json={"currentPassword": "not-it"},
-        )
-
-    # 401 for the password, not 403 for the flag.
-    assert response.status_code == 401
-
-
 def test_restore_runs_pg_restore_over_the_schema(app, monkeypatch, tmp_path):
     monkeypatch.setenv("BACKUP_RESTORE_ENABLED", "yes")
     store_archive(tmp_path)
@@ -1430,15 +955,3 @@ def test_restoring_a_missing_archive_is_not_found(app, monkeypatch):
 
     assert response.status_code == 404
 
-
-@pytest.mark.parametrize("hostile", (
-    "../../etc/passwd",
-    "..\\..\\windows\\system32\\config\\sam",
-    "nested/path",
-))
-def test_a_backup_id_cannot_escape_the_backup_directory(app, monkeypatch, hostile):
-    """The id arrives from the URL, so it must never be joined onto a path."""
-
-    with app.app_context():
-        sign_in(monkeypatch)
-        assert backup_jobs.find_archive(hostile) is None

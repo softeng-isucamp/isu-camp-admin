@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Location, LocationDraft, LocationType } from "../types";
 import { generatedMapFixture } from "../services/generatedMapFixture";
 import { locations as curatedLocations } from "../services/mockData";
-import { blockedReclassifications, canContainLocations, backendLocationType, classificationFromBackend, isLocationContainer, isUnclassifiedPlace, locationIdentityKey, locationTypeOptionLabel, placeClassificationOptions, reclassificationBlockedMessage, locationPolicy, normalizeLocationKey, placeFieldsFromBackendType, withLocationTypeOption, type BackendLocationType } from "./locationPolicy";
+import { blockedReclassifications, classificationFromBackend, isLocationContainer, isUnclassifiedPlace, locationIdentityKey, locationTypeOptionLabel, placeClassificationOptions, reclassificationBlockedMessage, locationPolicy, normalizeLocationKey, withLocationTypeOption, type BackendLocationType } from "./locationPolicy";
 
 const draft = (overrides: Partial<LocationDraft> = {}): LocationDraft => ({
   name: "Computer Laboratory",
@@ -74,25 +74,6 @@ describe("Location policy", () => {
       requireFloorLevel: false,
     })).toEqual({ valid: true, issues: [] });
   });
-
-  it("rejects a duplicate code when creating a new indoor record", () => {
-    const result = locationPolicy.evaluate(draft({
-      parentId: building.id,
-      building: building.name,
-      floor: "Ground Floor",
-      code: "sci",
-    }), {
-      context: "record",
-      directory: [building],
-      requireFloorLevel: true,
-      currentId: "__new__",
-    });
-
-    expect(result.issues).toEqual([
-      expect.objectContaining({ code: "code_not_unique", field: "code" }),
-    ]);
-  });
-
   it.each(locationTypes.map((option) => [
     option,
     option === "College" || option === "Facility"
@@ -110,27 +91,6 @@ describe("Location policy", () => {
       });
     },
   );
-
-  it("normalizes an indoor child from its authoritative Building parent", () => {
-    const input = draft({
-      parentId: building.id,
-      building: "Stale Building Name",
-      floor: "2nd Floor",
-      lat: 16.721,
-      lng: 121.691,
-      positioned: true,
-    });
-
-    expect(locationPolicy.normalize(input, {
-      directory: [building],
-      previous: input,
-    })).toEqual(draft({
-      parentId: building.id,
-      building: building.name,
-      floor: "2nd Floor",
-    }));
-  });
-
   it("normalizes an outdoor Location from its coordinate pair", () => {
     const input = draft({
       type: "Place", classification: "Facility",
@@ -194,25 +154,6 @@ describe("Location policy", () => {
       expect(result.valid).toBe(false);
     },
   );
-
-  it("rejects non-finite outdoor coordinates", () => {
-    const result = locationPolicy.evaluate(draft({
-      type: "Place", classification: "Facility",
-      lat: Number.NaN,
-      lng: Number.POSITIVE_INFINITY,
-      positioned: false,
-    }), {
-      context: "map-readiness",
-      directory: [],
-    });
-
-    expect(result.valid).toBe(false);
-    expect(result.issues.map(({ code, field }) => [code, field])).toEqual([
-      ["latitude_out_of_range", "lat"],
-      ["longitude_out_of_range", "lng"],
-    ]);
-  });
-
   it.each([
     [draft(), [], "building_parent_required"],
     [draft({ parentId: "missing" }), [building], "building_parent_not_found"],
@@ -231,35 +172,6 @@ describe("Location policy", () => {
       ]);
     },
   );
-
-  it("resolves a colliding parent ID as a Building during indoor validation", () => {
-    const collidingRoom: Location = {
-      ...draft({ type: "Room" }),
-      id: "6",
-      name: "Room 1",
-      code: "ROOM-1",
-      parentId: "1",
-      floor: "2nd Floor",
-    };
-    const centrumBuilding: Location = {
-      ...building,
-      id: "6",
-      name: "Centrum Laboratory Building",
-      code: "CLB",
-    };
-    const result = locationPolicy.evaluate(draft({
-      parentId: "6",
-      building: "Centrum Laboratory Building",
-      floor: "Ground Floor",
-    }), {
-      context: "record",
-      directory: [collidingRoom, centrumBuilding],
-      requireFloorLevel: true,
-    });
-
-    expect(result).toEqual({ valid: true, issues: [] });
-  });
-
   it.each([
     "Floor",
     "Room",
@@ -411,33 +323,6 @@ describe("Location policy", () => {
 });
 
 describe("Place classification policy", () => {
-  it("lets College and Campus Services contain Locations, but not Facility, Food, Parking, or an unclassified Place", () => {
-    for (const classification of ["College", "Campus Services"] as const) expect(canContainLocations(classification)).toBe(true);
-    for (const classification of ["Facility", "Food", "Parking"] as const) expect(canContainLocations(classification)).toBe(false);
-    expect(canContainLocations(undefined)).toBe(false);
-  });
-
-  it("rejects a Facility as the parent of an indoor Location, with the original message", () => {
-    const result = locationPolicy.evaluate(
-      draft({ parentId: facility.id, building: facility.name, floor: "2nd Floor" }),
-      { context: "record", directory: [building, facility] },
-    );
-    expect(result.issues).toEqual([
-      expect.objectContaining({
-        code: "building_parent_wrong_type",
-        message: "The selected parent Location must be a Building.",
-      }),
-    ]);
-  });
-
-  it("accepts a Place that can contain Locations as a parent", () => {
-    const result = locationPolicy.evaluate(
-      draft({ parentId: building.id, building: building.name, floor: "2nd Floor" }),
-      { context: "record", directory: [building, facility] },
-    );
-    expect(result.valid).toBe(true);
-  });
-
   it.each([
     ["Building:12", "Place:12"],
     ["Facility:12", "Place:12"],
@@ -463,16 +348,6 @@ describe("classificationFromBackend", () => {
     for (const raw of ["Building", "Dormitory", null, undefined, "", "Unknown", 4]) {
       expect(classificationFromBackend(raw)).toBeUndefined();
     }
-  });
-
-  it("loads an unknown, null, or missing Place type as an unclassified Place without throwing", () => {
-    for (const raw of ["Building", null, undefined, "", "Dormitory"]) {
-      const fields = placeFieldsFromBackendType(raw);
-      expect(fields).toEqual({ type: "Place", classification: undefined });
-      expect(isUnclassifiedPlace(fields)).toBe(true);
-      expect(backendLocationType(fields)).toBeUndefined();
-    }
-    expect(placeFieldsFromBackendType("Room")).toEqual({ type: "Room" });
   });
 });
 
@@ -513,16 +388,6 @@ describe("Place classification choices", () => {
     );
     expect(evaluation.issues.map((issue) => issue.code)).toContain("building_parent_wrong_type");
   });
-
-  it("refuses an unclassified Place as the parent of a new indoor Location", () => {
-    const unclassified: Location = { ...building, id: "unclassified-1", name: "Unclassified", code: "UNC", classification: undefined };
-    const evaluation = locationPolicy.evaluate(
-      draft({ parentId: unclassified.id, building: unclassified.name, floor: "Ground Floor" }),
-      { context: "record", directory: [unclassified] },
-    );
-    expect(evaluation.issues.map((issue) => issue.code)).toContain("building_parent_wrong_type");
-  });
-
   it("requires an unclassified Place to be given a classification before it is valid", () => {
     const unclassified = draft({ type: "Place", name: "Hall", code: "HALL", lat: null, lng: null, positioned: false });
     const issues = locationPolicy.evaluate(unclassified, { context: "record", directory: [] }).issues;

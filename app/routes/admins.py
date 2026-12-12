@@ -27,10 +27,7 @@ from auth import (
     Admin,
     admin_required,
     email_taken,
-    identity_changed_since,
     identity_claim_lock,
-    identity_snapshot,
-    STALE_IDENTITY_MESSAGE,
     rate_limited,
     reauth_required,
     release_rate_limit,
@@ -306,69 +303,6 @@ def create_admin():
     except Exception:
         db.session.rollback()
         return _error("Failed to add the administrator.", status=500)
-
-
-@admins_bp.put("/<int:admin_id>")
-def update_admin(admin_id):
-    _, error = admin_required()
-    if error:
-        return error
-
-    record = db.session.get(Admin, admin_id)
-    if not record:
-        return _error("Administrator not found.", status=404)
-
-    # An administrator owns only their own sign-in details. Another account's
-    # username, email and password are theirs to change, so every other row is
-    # read-only here - a superadmin changes their status, role and permissions
-    # through the routes below, never their details.
-    if record.id != session.get("admin_id"):
-        return _error(
-            "You can only edit your own administrator account.",
-            status=403,
-        )
-
-    values, invalid = _read_identity(request.get_json(silent=True), require_password=False)
-    if invalid:
-        return invalid
-
-    loaded = identity_snapshot(record)
-
-    if _username_taken(values["username"], excluding_id=admin_id):
-        return _error("That username is already taken", status=409, field="username")
-
-    # Only a move is checked, for the same reason PATCH /api/profile checks only
-    # what changed: accounts created before the pool existed may already share
-    # an address (issue #108), and a rule about new values must not stop those
-    # accounts saving a rename. This route edits the caller's own account only,
-    # so the pool excludes it.
-    email_moved = (values["email"] or "").strip().lower() != (record.gmail or "").strip().lower()
-    if email_moved and email_taken(values["email"], excluding_id=admin_id):
-        return _error(EMAIL_TAKEN_MESSAGE, status=409, field="email")
-
-    # A blank password leaves the existing one alone; the reset flow is the
-    # other way to change it. Hashed before the claim lock, because it is slow.
-    password_hash = hash_password(values["password"]) if values["password"] else None
-
-    try:
-        with identity_claim_lock:
-            if identity_changed_since(record, loaded):
-                return _error(STALE_IDENTITY_MESSAGE, status=409)
-            # Checked again now that no other claim can commit in between.
-            if _username_taken(values["username"], excluding_id=admin_id):
-                return _error("That username is already taken", status=409, field="username")
-            if email_moved and email_taken(values["email"], excluding_id=admin_id):
-                return _error(EMAIL_TAKEN_MESSAGE, status=409, field="email")
-            record.username = values["username"]
-            record.gmail = values["email"]
-            if password_hash:
-                record.password = password_hash
-            log_audit("Admin", None, "update", "Administrator", record.id, record.username)
-            db.session.commit()
-        return jsonify({"success": True, "message": "Administrator updated successfully.", "admin": _as_dict(record)}), 200
-    except Exception:
-        db.session.rollback()
-        return _error("Failed to update the administrator.", status=500)
 
 
 @admins_bp.put("/<int:admin_id>/status")

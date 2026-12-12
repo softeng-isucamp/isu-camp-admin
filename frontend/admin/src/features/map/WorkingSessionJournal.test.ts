@@ -7,7 +7,6 @@ const createMemoryStorage = (): WorkingSessionStorage => {
   return {
     getItem: (key) => entries.get(key) ?? null,
     setItem: (key, value) => entries.set(key, value),
-    removeItem: (key) => entries.delete(key),
   };
 };
 
@@ -33,26 +32,6 @@ describe("WorkingSessionJournal", () => {
     expect(journal.load({ administratorId: "admin-2", projectId: "echague" })).toBeNull();
     expect(journal.load({ administratorId: "admin-1", projectId: "cauayan" })).toBeNull();
   });
-
-  it("clears only the selected administrator and project", () => {
-    const storage = createMemoryStorage();
-    const journal = createWorkingSessionJournal(storage);
-    const manager = new WorkingSessionManager();
-    const first = { administratorId: "admin-1", projectId: "echague" };
-    const second = { administratorId: "admin-2", projectId: "echague" };
-    const stored = {
-      schemaVersion: 1 as const,
-      snapshot: manager.exportSnapshot(),
-    };
-    journal.save(first, stored);
-    journal.save(second, stored);
-
-    journal.clear(first);
-
-    expect(journal.load(first)).toBeNull();
-    expect(journal.load(second)).toEqual(stored);
-  });
-
   it("ignores malformed stored data", () => {
     const storage = createMemoryStorage();
     storage.setItem("isu-map-editor-working-session:v1:admin-1:echague", "not-json");

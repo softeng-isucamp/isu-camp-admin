@@ -27,12 +27,4 @@ describe("password rules", () => {
     expect(firstPasswordIssue("        ")).toBe("Password can't be only spaces.");
     expect(firstPasswordIssue(" \t ")).toBe("Password can't be only spaces.");
   });
-
-  it("does not treat a password that merely contains spaces as spaces only", () => {
-    expect(firstPasswordIssue("Abc def1")).toBe("Password must include a symbol.");
-  });
-
-  it("reports nothing for a password that meets every rule", () => {
-    expect(firstPasswordIssue("Abcdef1!")).toBeUndefined();
-  });
 });

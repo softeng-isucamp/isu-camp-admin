@@ -94,7 +94,7 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
               type="button"
               aria-label="Close issues tray"
               onClick={() => setOpen(false)}
-              className="grid h-6 w-6 place-items-center rounded-full text-base leading-none text-[#3f4941] hover:bg-[#edf3ef]"
+              className="grid h-6 w-6 place-items-center rounded-full text-base leading-none text-[#3f4941] hover:bg-[#edf3ef] press"
             >
               <span aria-hidden="true">×</span>
             </button>
@@ -181,7 +181,7 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
                                   aria-label={fix.label}
                                   title={fix.label}
                                   onClick={fix.onClick}
-                                  className="mr-2 shrink-0 rounded-full bg-[#005931] px-2.5 py-1 text-[10px] font-bold text-white shadow hover:bg-[#00472a]"
+                                  className="mr-2 shrink-0 rounded-full bg-[#005931] px-2.5 py-1 text-[10px] font-bold text-white shadow hover:bg-[#00472a] press"
                                 >
                                   {fix.shortLabel ?? fix.label}
                                 </button>
@@ -203,7 +203,7 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
         aria-label={`Show map issues (${issues.length})`}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="pointer-events-auto col-start-2 row-start-2 flex items-center gap-2 self-end rounded-[24px] border border-amber-300 bg-amber-50/95 px-4 py-3 text-xs font-bold text-amber-950 shadow-lg"
+        className="pointer-events-auto col-start-2 row-start-2 flex items-center gap-2 self-end rounded-[24px] border border-amber-300 bg-amber-50/95 px-4 py-3 text-xs font-bold text-amber-950 shadow-lg press"
       >
         {hasAlert && (
           <span className="relative flex h-2 w-2" aria-hidden="true">

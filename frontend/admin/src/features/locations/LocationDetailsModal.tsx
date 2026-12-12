@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Field, Modal, SelectField } from "../../components/UI";
 import { services } from "../../services/api";
 import { errorMessage } from "../../services/errors";
@@ -163,7 +163,6 @@ export function LocationDetailsModal({
   photosRef.current = photos;
   const [loadingPhotos, setLoadingPhotos] = useState(true);
   const [photoLoadFailed, setPhotoLoadFailed] = useState(false);
-  const updateDraft = useCallback((next: Location) => setDraft(next), []);
 
   useEffect(() => {
     let active = true;

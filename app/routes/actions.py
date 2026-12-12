@@ -5,27 +5,30 @@ from flask import Blueprint, Response, jsonify, request
 from auth import admin_required, permission_error, reauth_required
 from extensions import db
 from model.building import (
-    CAN_CONTAIN_LOCATIONS,
-    LEGACY_CLASSIFICATION,
     PARENT_MUST_HOLD_LOCATIONS,
     PLACE_CLASSIFICATIONS,
-    RECLASSIFY_WOULD_STRAND_LOCATIONS,
     UNSUPPORTED_CLASSIFICATION,
     Building,
 )
 from model.floor import Floor
-from model.location import LOCATION_TYPE_IDS, LOCATION_TYPE_NAMES, Location
+from model.location import LOCATION_TYPE_IDS, Location
 from model.record_status import normalized_status as _normalized_status
 from services.audit import log_audit
 from services.place_classification import (
     reclassification_error as _reclassification_error,
     resolve_place_type as _resolve_place_type,
 )
-from services.floor_lookup import floor_label as _floor_label
 from services.floor_lookup import floor_number_from_label as _floor_number_from_label
 from services.floor_lookup import resolve_floor as _resolve_floor
-from services.location_listing import list_location_page
-from services.location_photos import apply_gallery, find_cover, find_photo, list_photos, read_photo_change
+from services.location_validation import (
+    CREATABLE_TYPES,
+    INDOOR_TYPES,
+    location_dto as _location_dto,
+    photo_change as _photo_change,
+    request_payload as _request_payload,
+    validation_error as _validation_error,
+)
+from services.location_photos import apply_gallery, find_photo, list_photos
 from services.record_deletion import purge_building, purge_location
 
 actions_bp = Blueprint(
@@ -35,8 +38,6 @@ actions_bp = Blueprint(
 )
 
 TYPE_IDS = LOCATION_TYPE_IDS
-INDOOR_TYPES = {"Room", "Office", "Laboratory", "Restroom"}
-CREATABLE_TYPES = set(TYPE_IDS) | PLACE_CLASSIFICATIONS
 PHOTO_MIME_TYPES = {"image/png", "image/jpeg", "image/webp"}
 logger = logging.getLogger(__name__)
 
@@ -107,42 +108,6 @@ def _edit_target(location_id, requested_type):
     return location, building
 
 
-def _location_floor(record, floors):
-    if record.floor_id is None:
-        return None
-    floor = next((item for item in floors if item.floor_id == record.floor_id), None)
-    if floor is None or floor.building_id != record.building_id:
-        raise ValueError(f"Location {record.location_id} references an invalid Floor relationship.")
-    return floor
-
-
-def _location_dto(record, buildings, floors):
-    if record.type_id not in LOCATION_TYPE_NAMES:
-        raise ValueError(
-            f"Location {record.location_id} references an unknown location type."
-        )
-    by_id = {item.building_id: item for item in buildings}
-    building = by_id.get(record.building_id)
-    floor = _location_floor(record, floors)
-    return record.to_location_dto(building=building.building_name if building else None, floor=_floor_label(floor) if floor else None)
-
-
-def _request_payload():
-    return (request.get_json(silent=True) or {}) if request.is_json else request.form.to_dict()
-
-
-def _photo_change():
-    """The gallery edit this request asks for, or a 400 to return as-is.
-
-    Both upload fields land in the owner's gallery now, so there is one reader
-    for them instead of a photo column written beside it.
-    """
-    change, cover_last_upload, error = read_photo_change(request)
-    if error is not None:
-        return None, False, _validation_error({"photo": error})
-    return change, cover_last_upload, None
-
-
 # Magic numbers for the three formats the uploader accepts.
 PHOTO_MAGIC_NUMBERS = (
     (bytes.fromhex("89504e470d0a1a0a"), "image/png"),
@@ -174,10 +139,6 @@ def _photo_response(content, mime_type):
     # rather than letting a stale image stick in the browser cache.
     response.headers["Cache-Control"] = "no-cache, private"
     return response
-
-
-def _validation_error(fields=None, relationships=None):
-    return jsonify({"success": False, "message": "Location validation failed.", "fields": fields or {}, "relationships": relationships or {}}), 400
 
 
 def _has_indoor_locations(place, records):
@@ -260,108 +221,6 @@ def _validate(data, records, buildings, current_status=None, current_place=None)
     if fields or relationships: return None, _validation_error(fields, relationships)
     return {"name": name, "code": code, "type": location_type, "type_id": TYPE_IDS.get(location_type), "building_id": building.building_id if building else None, "floor_number": floor_number, "description": data.get("function", data.get("description")), "keywords": data.get("keywords"), "status": status, "building_type_id": place_type_id}, None
 
-
-@actions_bp.route("/locations", methods=["GET"])
-def list_locations():
-    _, error = admin_required()
-    if error: return error
-    try:
-        records, buildings, floors = _all_locations(), _all_buildings(), _all_floors()
-        return jsonify(
-            list_location_page(
-                records,
-                buildings,
-                floors,
-                request.args,
-                _location_dto,
-                lambda building: building.to_location_dto(),
-            )
-        ), 200
-    except ValueError as error:
-        # The detail - which row, which unknown type id - is for whoever fixes
-        # the data, not for the response: it names storage the administrator
-        # cannot act on, and the browser is not the only thing that reads it.
-        logger.warning("Invalid persisted location data: %s", error)
-        return jsonify({"success": False, "message": "Failed to list locations."}), 500
-    except Exception:
-        logger.exception("Failed to list locations")
-        return jsonify({"success": False, "message": "Failed to list locations."}), 500
-
-@actions_bp.route("/buildings/<int:building_id>/rooms", methods=["POST"])
-def add_room_to_building(building_id):
-
-    admin, error = admin_required()
-    if error: return error
-
-    if denied := permission_error(admin, "add"):
-        return denied
-
-    try:
-        records, buildings = _all_locations(), _all_buildings()
-    except Exception:
-        return jsonify({"success": False, "message": "Failed to add room."}), 500
-
-    building = next(
-        (item for item in buildings if item.building_id == building_id),
-        None
-    )
-
-    if building is None:
-        return jsonify({
-            "success": False,
-            "message": "Building not found."
-        }), 404
-
-    data = _request_payload()
-
-    data["type"] = "Room"
-    data["parentId"] = building_id
-
-    values, error = _validate(data, records, buildings)
-    if error: return error
-
-    gallery_change, cover_last_upload, error = _photo_change()
-    if error: return error
-
-    try:
-        floor_id = (
-            _resolve_floor(Floor, db.session, building_id, values["floor_number"]).floor_id
-            if values["floor_number"] is not None
-            else None
-        )
-
-        location = Location(
-            building_id=building_id,
-            floor_id=floor_id,
-            type_id=values["type_id"],
-            location_code=values["code"],
-            location_name=values["name"],
-            description=values["description"],
-            keywords=values["keywords"],
-            status=values["status"],
-        )
-
-        db.session.add(location)
-        db.session.flush()
-        gallery_error = apply_gallery(location, gallery_change, cover_last_upload)
-        if gallery_error:
-            db.session.rollback()
-            return _validation_error({"photo": gallery_error})
-        log_audit("Admin", None, "create", "Location", location.location_id, location.location_name)
-        db.session.commit()
-
-        return jsonify(
-            _location_dto(location, buildings, _all_floors())
-        ), 201
-
-    except Exception:
-        logger.exception("Failed to add room")
-        db.session.rollback()
-
-        return jsonify({
-            "success": False,
-            "message": "Failed to add room."
-        }), 500
 
 @actions_bp.route("/locations/<int:location_id>", methods=["PUT"])
 def edit_location(location_id):
@@ -461,62 +320,6 @@ def edit_location(location_id):
             "success": False,
             "message": "Failed to update location."
         }), 500
-
-@actions_bp.route("/locations/<int:location_id>/photo", methods=["GET"])
-def view_location_photo(location_id):
-    """Serve the cover image for a Location, Building, or Facility.
-
-    Buildings and Locations are separate tables with independent id sequences,
-    so an explicit ``?type=`` disambiguates which one the id belongs to. With
-    no hint the Location table is searched first, matching how the rest of the
-    directory resolves an ambiguous id.
-
-    The bytes come from the owner's ``is_cover`` gallery row. They used to be
-    mirrored into a photo column on the owner itself; this reads the one copy
-    that is left.
-    """
-
-    _, error = admin_required()
-    if error: return error
-
-    requested_type = request.args.get("type")
-
-    try:
-        record = None
-
-        if requested_type in PLACE_CLASSIFICATIONS:
-            record = Building.query.filter_by(building_id=location_id).first()
-        elif requested_type in INDOOR_TYPES:
-            record = Location.query.filter_by(location_id=location_id).first()
-        else:
-            record = (
-                Location.query.filter_by(location_id=location_id).first()
-                or Building.query.filter_by(building_id=location_id).first()
-            )
-
-        if record is None:
-            return jsonify({
-                "success": False,
-                "message": "Location not found."
-            }), 404
-
-        cover = find_cover(record)
-        if cover is None:
-            return jsonify({
-                "success": False,
-                "message": "Location has no photo."
-            }), 404
-
-        return _photo_response(cover.content, cover.mime_type)
-
-    except Exception:
-        logger.exception("Failed to load location photo")
-
-        return jsonify({
-            "success": False,
-            "message": "Failed to load location photo."
-        }), 500
-
 
 def _gallery_owner(location_id):
     requested_type = request.args.get("type")

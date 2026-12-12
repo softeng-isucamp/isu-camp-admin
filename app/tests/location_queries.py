@@ -6,7 +6,6 @@ regression which reloads photo bytes, or re-reads the row after the commit,
 fails here rather than only showing up as a slow request.
 """
 
-import io
 import itertools
 import re
 
@@ -16,6 +15,8 @@ from sqlalchemy import event
 
 import actions as actions_module
 from actions import actions_bp
+import location as location_module
+from location import location_bp
 from extensions import db
 from model.audit_log import AuditLog  # noqa: F401  registered for create_all
 from model.building import Building
@@ -60,8 +61,10 @@ def client(monkeypatch):
     app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite://"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     app.register_blueprint(actions_bp)
+    app.register_blueprint(location_bp)
     db.init_app(app)
     monkeypatch.setattr(actions_module, "admin_required", lambda: (object(), None))
+    monkeypatch.setattr(location_module, "admin_required", lambda: (object(), None))
     # public.audit_log.id is a Postgres identity column, which SQLite will not
     # fill in. Audit writes are covered elsewhere; these tests are about reads.
     monkeypatch.setattr(actions_module, "log_audit", lambda *args: None)
@@ -155,151 +158,6 @@ def _gallery_rows(app, owner_id=1):
         ]
 
 
-def _metadata_put(client, log, payload):
-    log.clear()
-    response = client.put("/api/actions/locations/1", json=payload)
-    assert response.status_code == 200, response.get_json()
-    return response
-
-
-def test_metadata_only_building_update_never_fetches_photo_bytes(client):
-    http, log, app = client
-
-    response = _metadata_put(http, log, {
-        "name": "Building 1", "code": "B-1", "type": "Building", "function": "after",
-    })
-
-    assert log.selecting_photo_bytes() == []
-    assert response.get_json()["function"] == "after"
-    with app.app_context():
-        assert db.session.get(Building, 1).description == "after"
-    assert _cover(app, BuildingPhoto, "building_id", 1)[1] == PNG_BYTES
-
-
-def test_metadata_only_building_update_does_not_reread_the_row_after_writing(client):
-    http, log, _ = client
-
-    response = _metadata_put(http, log, {
-        "name": "Building 1", "code": "B-1", "type": "Building", "function": "after",
-    })
-
-    assert log.after("UPDATE public.building").selects("building") == []
-    # The response still reports the untouched photo without reading it back.
-    assert response.get_json()["hasPhoto"] is True
-
-
-def test_building_update_reads_one_building_row_not_the_whole_table(client):
-    http, log, _ = client
-
-    _metadata_put(http, log, {
-        "name": "Building 1", "code": "B-1", "type": "Building", "function": "after",
-    })
-
-    # One lean index over the table for the duplicate-code check, and one row
-    # for the record being edited. Neither carries an image.
-    assert len(log.selects("building")) == 2
-    assert log.selecting_photo_bytes() == []
-
-
-def test_indoor_metadata_update_also_leaves_photos_on_the_server(client):
-    http, log, app = client
-
-    log.clear()
-    response = http.put("/api/actions/locations/101", json={
-        "name": "Room 101", "code": "ENG-101", "type": "Room",
-        "parentId": "1", "floor": "Ground Floor", "function": "after",
-    })
-
-    assert response.status_code == 200, response.get_json()
-    assert log.selecting_photo_bytes() == []
-    assert log.after("UPDATE public.location").selects("location") == []
-    with app.app_context():
-        assert db.session.get(Location, 101).description == "after"
-    assert _cover(app, LocationPhoto, "location_id", 101)[1] == PNG_BYTES
-
-
-def test_the_single_photo_field_becomes_the_cover_without_being_read_back(client):
-    http, log, app = client
-    replacement = bytes.fromhex("ffd8ff") + b"jpeg" * 512
-    log.clear()
-
-    response = http.put(
-        "/api/actions/locations/1",
-        data={
-            "name": "Building 1", "code": "B-1", "type": "Building",
-            "photo": (io.BytesIO(replacement), "cover.jpg", "image/jpeg"),
-        },
-        content_type="multipart/form-data",
-    )
-
-    assert response.status_code == 200, response.get_json()
-    assert response.get_json()["hasPhoto"] is True
-    assert log.selecting_photo_bytes() == []
-    # The upload landed in the gallery and took the cover from the seeded row.
-    assert _cover(app, BuildingPhoto, "building_id", 1)[1] == replacement
-    assert len(_gallery_rows(app)) == 2
-
-
-def test_locations_list_reports_photos_without_selecting_them(client):
-    http, log, _ = client
-    log.clear()
-
-    response = http.get("/api/actions/locations?pageSize=100")
-
-    assert response.status_code == 200, response.get_json()
-    items = response.get_json()["items"]
-    assert items and all(item["hasPhoto"] for item in items)
-    assert log.selecting_photo_bytes() == []
-
-
-def test_the_cover_is_still_served_on_demand(client):
-    http, log, _ = client
-    log.clear()
-
-    response = http.get("/api/actions/locations/1/photo?type=Building")
-
-    assert response.status_code == 200
-    assert response.data == PNG_BYTES
-    # Fetched here, and only here: one statement, for one row.
-    assert len(log.selecting_photo_bytes()) == 1
-
-
-def test_a_gallery_save_picks_a_cover_without_moving_any_image(client):
-    http, log, app = client
-    first = bytes.fromhex("89504e470d0a1a0a") + b"a" * 4096
-    second = bytes.fromhex("ffd8ff") + b"b" * 4096
-    with app.app_context():
-        # Start from an empty gallery so coverIndex addresses the uploads.
-        BuildingPhoto.query.filter_by(building_id=1).delete()
-        db.session.commit()
-    log.clear()
-
-    response = http.put(
-        "/api/actions/locations/1",
-        data={
-            "name": "Building 1", "code": "B-1", "type": "Building",
-            "photos": [
-                (io.BytesIO(first), "front.png", "image/png"),
-                (io.BytesIO(second), "side.jpg", "image/jpeg"),
-            ],
-            "coverIndex": "1",
-        },
-        content_type="multipart/form-data",
-    )
-    # Snapshot before the assertions below read images themselves.
-    during_request = QueryLog(log)
-
-    assert response.status_code == 200, response.get_json()
-    assert [(position, is_cover) for _, position, is_cover in _gallery_rows(app)] == [
-        (0, False), (1, True),
-    ]
-    # is_cover is the only record of the choice now, and it is the second
-    # upload, byte for byte.
-    assert _cover(app, BuildingPhoto, "building_id", 1)[1] == second
-    # Nothing was read back to get it there.
-    assert during_request.selecting_photo_bytes() == []
-
-
 def test_removing_the_last_photo_leaves_the_owner_with_no_cover(client):
     http, log, app = client
     photo_id = _cover(app, BuildingPhoto, "building_id", 1)[0]
@@ -385,55 +243,6 @@ def test_a_buildings_photos_and_its_locations_are_addressed_separately(client):
         assert LocationPhoto.query.filter_by(location_id=1).count() == 0
 
 
-def test_retiring_a_building_and_an_indoor_location_round_trips_through_both_tables(client):
-    """public.building.status and public.location.status, over a real session.
-
-    The fake-session tests show the handler assigns the column; this shows the
-    value survives the commit in each of the two tables and reads back as the
-    directory's spelling.
-    """
-    http, _, app = client
-
-    building = http.put("/api/actions/locations/1", json={
-        "name": "Building 1", "code": "B-1", "type": "Building", "status": "Inactive",
-    })
-    indoor = http.put("/api/actions/locations/101", json={
-        "name": "Room 101", "code": "ENG-101", "type": "Room",
-        "parentId": "1", "floor": "Ground Floor", "status": "Inactive",
-    })
-
-    assert building.status_code == 200, building.get_json()
-    assert indoor.status_code == 200, indoor.get_json()
-    assert building.get_json()["status"] == "Inactive"
-    assert indoor.get_json()["status"] == "Inactive"
-    with app.app_context():
-        assert db.session.get(Building, 1).status == "inactive"
-        assert db.session.get(Location, 101).status == "inactive"
-        # The edit is scoped to the row it names.
-        assert db.session.get(Building, 2).status == "active"
-
-
-def test_an_edit_that_omits_the_status_leaves_a_retired_record_retired(client):
-    """A form that never touched STATUS cannot revive a retired record."""
-    http, _, app = client
-
-    http.put("/api/actions/locations/101", json={
-        "name": "Room 101", "code": "ENG-101", "type": "Room",
-        "parentId": "1", "floor": "Ground Floor", "status": "Inactive",
-    })
-    response = http.put("/api/actions/locations/101", json={
-        "name": "Room 101", "code": "ENG-101", "type": "Room",
-        "parentId": "1", "floor": "Ground Floor", "function": "after",
-    })
-
-    assert response.status_code == 200, response.get_json()
-    assert response.get_json()["status"] == "Inactive"
-    with app.app_context():
-        record = db.session.get(Location, 101)
-        assert record.status == "inactive"
-        assert record.description == "after"
-
-
 # Room is seeded; the other three Indoor types are added per test so every
 # type named in the directory contract is covered, not just the one.
 INDOOR_TYPES = (("Room", 1, 101), ("Laboratory", 2, 102), ("Office", 3, 103), ("Restroom", 5, 104))
@@ -473,7 +282,7 @@ def test_every_indoor_type_persists_inactive_and_back_to_active(client, name, ty
         assert db.session.get(Location, location_id).status == "inactive"
 
     # A fresh read, not the mutation's own projection.
-    reread = http.get("/api/actions/locations?pageSize=100").get_json()
+    reread = http.get("/api/locations?pageSize=100").get_json()
     assert next(item for item in reread["items"] if item["id"] == str(location_id))["status"] == "Inactive"
 
     revived = _retire(http, name, location_id, "Active")
@@ -483,26 +292,14 @@ def test_every_indoor_type_persists_inactive_and_back_to_active(client, name, ty
         assert db.session.get(Location, location_id).status == "active"
 
 
-def test_an_unsupported_indoor_status_is_a_field_error_without_a_write(client):
-    """The form's old third option has nowhere to go, so it is reported."""
-    http, _, app = client
-
-    response = _retire(http, "Room", 101, "Unknown")
-
-    assert response.status_code == 400
-    assert "status" in response.get_json()["fields"]
-    with app.app_context():
-        assert db.session.get(Location, 101).status == "active"
-
-
 def test_directory_status_filter_reflects_the_saved_indoor_status(client):
     """?status= filters Indoor Locations by what is stored, not a constant."""
     http, _, app = client
     _seed_indoor_types(app)
     _retire(http, "Laboratory", 102, "Inactive")
 
-    inactive = http.get("/api/actions/locations?status=Inactive&pageSize=100").get_json()
-    active = http.get("/api/actions/locations?status=Active&pageSize=100").get_json()
+    inactive = http.get("/api/locations?status=Inactive&pageSize=100").get_json()
+    active = http.get("/api/locations?status=Active&pageSize=100").get_json()
 
     assert [item["id"] for item in inactive["items"]] == ["102"]
     assert "102" not in {item["id"] for item in active["items"]}

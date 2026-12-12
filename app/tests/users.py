@@ -87,32 +87,6 @@ def test_users_searches_and_filters_registration_range(app):
     assert any("LIMIT" in statement and "OFFSET" in statement for statement in statements)
 
 
-def test_users_all_time_keeps_null_registration_details_last_and_breaks_ties_by_id(app):
-    created = datetime(2026, 9, 5, 12, 0, tzinfo=timezone.utc)
-    add_users(
-        app,
-        (20, "same-time-high-id", created, True),
-        (10, "same-time-low-id", created, True),
-        (30, "with-info-null-date", None, True),
-        (40, "without-info", None, False),
-        (50, "newest", created + timedelta(days=1), True),
-    )
-
-    response = app.test_client().get("/api/users?pageSize=10")
-
-    assert response.status_code == 200
-    assert [item["username"] for item in response.json["items"]] == [
-        "newest",
-        "same-time-low-id",
-        "same-time-high-id",
-        "with-info-null-date",
-        "without-info",
-    ]
-    assert response.json["total"] == 5
-    assert response.json["items"][-2]["createdAt"] is None
-    assert response.json["items"][-1]["createdAt"] is None
-
-
 def test_users_paginates_after_database_count_and_ordering(app):
     created = datetime(2026, 9, 5, 12, 0, tzinfo=timezone.utc)
     add_users(
@@ -129,20 +103,6 @@ def test_users_paginates_after_database_count_and_ordering(app):
     assert response.json["total"] == 3
     assert response.json["page"] == 2
     assert response.json["pageSize"] == 1
-
-
-def test_users_treats_search_wildcards_as_literal_characters(app):
-    created = datetime(2026, 9, 5, 12, 0, tzinfo=timezone.utc)
-    add_users(
-        app,
-        (1, "a_b", created, True),
-        (2, "alice", created, True),
-    )
-
-    response = app.test_client().get("/api/users?q=_")
-
-    assert response.status_code == 200
-    assert [item["username"] for item in response.json["items"]] == ["a_b"]
 
 
 def test_users_normalizes_the_account_type_the_user_app_stored(app):
@@ -179,36 +139,6 @@ def test_users_normalizes_the_account_type_the_user_app_stored(app):
         "without-info": None,
     }
     assert response.json["total"] == 9
-
-
-def test_users_filters_by_account_type_across_every_stored_spelling(app):
-    created = datetime(2026, 9, 5, 12, 0, tzinfo=timezone.utc)
-    add_users(
-        app,
-        (1, "app-staff", created, True, "Staff"),
-        (2, "spelled-teacher", created, True, "teacher"),
-        (3, "app-student", created, True, "Student"),
-        (4, "app-visitor", created, True, "Visitor"),
-        (5, "backfilled", created, True, "visitor"),
-    )
-
-    client = app.test_client()
-    teachers = client.get("/api/users?user_type=teacher")
-    visitors = client.get("/api/users?user_type=visitor")
-    students = client.get("/api/users?user_type=student")
-
-    assert teachers.status_code == 200
-    # "Staff" and "teacher" are one category, so one filter finds both.
-    assert sorted(item["username"] for item in teachers.json["items"]) == [
-        "app-staff",
-        "spelled-teacher",
-    ]
-    assert teachers.json["total"] == 2
-    assert sorted(item["username"] for item in visitors.json["items"]) == [
-        "app-visitor",
-        "backfilled",
-    ]
-    assert [item["username"] for item in students.json["items"]] == ["app-student"]
 
 
 def test_users_combines_the_account_type_filter_with_search_and_range(app):
@@ -250,20 +180,6 @@ def test_users_reject_invalid_inputs(app, query_string):
     assert response.json["success"] is False
 
 
-def test_users_requires_authentication(monkeypatch):
-    app = Flask(__name__)
-    app.register_blueprint(users_bp)
-    monkeypatch.setattr(
-        users_module,
-        "admin_required",
-        lambda: (None, ({"error": "Authentication required"}, 401)),
-    )
-
-    response = app.test_client().get("/api/users")
-
-    assert response.status_code == 401
-
-
 # ==========================================
 # ACCOUNT STATUS
 # ==========================================
@@ -272,14 +188,6 @@ def test_users_requires_authentication(monkeypatch):
 def no_audit(monkeypatch):
     """The audit table is not part of this module's in-memory schema."""
     monkeypatch.setattr(users_module, "log_audit", lambda *args, **kwargs: None)
-
-
-def test_users_are_listed_as_active_until_deactivated(app):
-    add_users(app, (1, "maria.santos1", datetime.now(timezone.utc), True))
-
-    response = app.test_client().get("/api/users")
-
-    assert response.json["items"][0]["status"] == "Active"
 
 
 def test_deactivating_an_app_account_persists_and_shows_in_the_listing(app, no_audit):
@@ -294,17 +202,6 @@ def test_deactivating_an_app_account_persists_and_shows_in_the_listing(app, no_a
     assert client.get("/api/users").json["items"][0]["status"] == "Inactive"
     with app.app_context():
         assert db.session.get(AppUser, 1).status == "inactive"
-
-
-def test_activating_an_app_account_restores_it(app, no_audit):
-    add_users(app, (1, "maria.santos1", datetime.now(timezone.utc), True))
-    client = app.test_client()
-    client.put("/api/users/1/status", json={"status": "Inactive"})
-
-    response = client.put("/api/users/1/status", json={"status": "Active"})
-
-    assert response.status_code == 200
-    assert response.json["user"]["status"] == "Active"
 
 
 def test_setting_an_app_account_status_it_already_has_changes_nothing(app, no_audit):

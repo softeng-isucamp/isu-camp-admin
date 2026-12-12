@@ -10,7 +10,7 @@ from model.building import Building
 from model.app_user import USER_TYPES, AppUser, UserInfo, normalize_user_type
 from model.location import LOCATION_TYPE_IDS, Location
 from model.pathway import Pathway
-from services.dashboard_analytics import calendar_year, earliest_analytics_day, manila_day, search_window, summarize_dashboard_analytics, valid_range, year_window
+from services.dashboard_analytics import calendar_year, earliest_analytics_day, manila_day, search_window, valid_range, year_window
 from services.decision_analytics import summarize_decision_analytics
 from services.search_analytics import summarize_user_searches
 
@@ -103,30 +103,6 @@ def dashboard_summary():
     except Exception:
         logger.exception("Failed to load dashboard summary")
         return jsonify({"success": False, "message": "Failed to load dashboard summary."}), 500
-
-
-@dashboard_bp.get("/analytics")
-def dashboard_analytics():
-    """Serves the Analytics tab: Searches, Visits, registrations, completeness.
-
-    Shares the range vocabulary with the summary above, and reports a Visit
-    count of zero everywhere because no arrival event is recorded yet - see
-    ``services.dashboard_analytics``.
-    """
-
-    _, error = admin_required()
-    if error:
-        return error
-
-    range_key = request.args.get("range", "week")
-    if not valid_range(range_key):
-        return jsonify({"success": False, "message": "Invalid range."}), 400
-
-    try:
-        return jsonify({"success": True, "data": summarize_dashboard_analytics(range_key)}), 200
-    except Exception:
-        logger.exception("Failed to load dashboard analytics")
-        return jsonify({"success": False, "message": "Failed to load dashboard analytics."}), 500
 
 
 @dashboard_bp.get("/decision-analytics")

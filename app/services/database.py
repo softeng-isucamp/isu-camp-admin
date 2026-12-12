@@ -24,7 +24,6 @@ from dotenv import load_dotenv
 
 from extensions import db, engine_options, mail
 from auth import auth_bp
-from model.location import Location
 from model.app_user import AppUser
 from model.audit_log import AuditLog
 from model.backup_schedule import BackupSchedule
@@ -39,7 +38,6 @@ from routes.logs import logs_bp
 from routes.dashboard import dashboard_bp
 from routes.profile import profile_bp
 from routes.backups import backups_bp
-from routes.building_types import building_types_bp
 
 from services.backup_schedule import start_scheduler
 
@@ -342,7 +340,6 @@ app.register_blueprint(logs_bp)
 app.register_blueprint(dashboard_bp)
 app.register_blueprint(profile_bp)
 app.register_blueprint(backups_bp)
-app.register_blueprint(building_types_bp)
 
 
 # ==========================================
@@ -368,116 +365,6 @@ def home():
         "success": True,
         "message": "ISU-CAMP Backend is running"
     }), 200
-
-
-# ==========================================
-# Test Database
-# ==========================================
-
-@app.route("/api/test-db", methods=["GET"])
-def test_db():
-
-    try:
-
-        with db.engine.connect() as connection:
-
-            result = connection.execute(
-                db.text("SELECT 1")
-            )
-
-            value = result.scalar()
-
-        return jsonify({
-            "success": True,
-            "message": "Connected to Supabase!",
-            "test_query": value
-        }), 200
-
-    except Exception:
-
-        app.logger.exception("Database connection failed")
-
-        return jsonify({
-            "success": False,
-            "message": "Database connection failed"
-        }), 500
-
-
-# ==========================================
-# TEST LOCATION TABLE
-# ==========================================
-
-@app.route("/api/test-location-table", methods=["GET"])
-def test_location_table():
-
-    try:
-
-        with db.engine.connect() as connection:
-
-            result = connection.execute(
-                db.text("""
-                    SELECT EXISTS (
-                        SELECT 1
-                        FROM information_schema.tables
-                        WHERE table_schema = 'public'
-                        AND table_name = 'location'
-                    )
-                """)
-            )
-
-            exists = result.scalar()
-
-        if not exists:
-
-            return jsonify({
-                "success": False,
-                "message": "The public.location table does not exist."
-            }), 404
-
-        return jsonify({
-            "success": True,
-            "message": "The public.location table exists."
-        }), 200
-
-    except Exception:
-
-        app.logger.exception("Could not check location table")
-
-        return jsonify({
-            "success": False,
-            "message": "Could not check location table"
-        }), 500
-
-
-# ==========================================
-# Test Location Table
-# ==========================================
-
-@app.route("/api/test-location", methods=["GET"])
-def test_location():
-
-    try:
-
-        locations = Location.query.limit(10).all()
-
-        return jsonify({
-            "success": True,
-            "message": "Location table queried successfully",
-            "count": len(locations),
-            "locations": [
-                location.to_dict()
-                for location in locations
-            ]
-        }), 200
-
-    except Exception:
-
-        app.logger.exception("Could not query location table")
-
-        return jsonify({
-            "success": False,
-            "message": "Could not query location table"
-        }), 500
 
 
 # ==========================================

@@ -155,14 +155,12 @@ export interface AdminAccount {
   isCurrent: boolean;
 }
 export interface AdminAccountDraft {
-  id?: string;
   username: string;
   email: string;
-  /** Required when creating; blank on edit leaves the existing password alone. */
   password?: string;
-  /** Only read when creating; a new account is an administrator unless this says otherwise. */
+  /** A new account is an administrator unless this says otherwise. */
   role?: AdminRole;
-  /** Only read when creating an administrator; omitted means view only. */
+  /** Only read for an administrator; omitted means view only. */
   permissions?: AdminPermissions;
 }
 export interface AuditEntry {
@@ -208,14 +206,6 @@ export interface DashboardSummary {
 }
 /** Destination categories used by Visit analytics; Facility counts as Building. */
 export type DestinationType = "Building" | "Room" | "Laboratory" | "Office" | "Restroom";
-export interface AnalyticsTotals {
-  /** Signed-in users with at least one Search (route preview or navigation start) in the period. */
-  activeUsers: number;
-  searches: number;
-  visits: number;
-  /** Visits divided by Searches, 0..1. */
-  arrivalRate: number;
-}
 export interface AnalyticsDestination {
   rank: string;
   locationId?: string;
@@ -224,26 +214,10 @@ export interface AnalyticsDestination {
   searches: number;
   visits: number;
 }
-export interface CompletenessCheck {
-  key: "photo" | "description" | "keywords" | "mapPin";
-  label: string;
-  complete: number;
-  total: number;
-}
-/** Response of `GET /api/dashboard/analytics?range=week|month|all`. Dates are Asia/Manila `YYYY-MM-DD` bucket starts. */
+/** The fixture-only Top destinations panel; the real backend serves Searches only. */
 export interface DashboardAnalytics {
   range: DashboardRange;
-  current: AnalyticsTotals;
-  /** The previous equal period; null for "all". */
-  previous: AnalyticsTotals | null;
-  timeline: Array<{ date: string; searches: number; visits: number }>;
-  visitsByAccountType: Record<UserAccountType, number>;
-  visitsByDestinationType: Record<DestinationType, number>;
-  registrations: Array<{ date: string } & Record<UserAccountType, number>>;
   topDestinations: AnalyticsDestination[];
-  /** Active buildings and indoor locations. */
-  completeness: CompletenessCheck[];
-  completenessTotal: number;
 }
 /** A place an Analytics quick link can open: `id` is its Location ID. */
 export interface AnalyticsPlaceRef { id: string; name: string }
@@ -328,22 +302,5 @@ export interface Page<T> {
   pageSize: number;
 }
 export interface MapSavePayload {
-  selected?: { type: string; id: string };
-  place?: [number, number] | null;
-  pathPoints?: [number, number][];
-  areaPoints?: [number, number][];
-  newNode?: {
-    name: string;
-    nodeType: "Entrance" | "Junction" | "Access Point";
-    associatedPlaceId?: string | null;
-    lat: number;
-    lng: number;
-  };
-  movedLocation?: { id: string; lat: number; lng: number };
-  movedNode?: { id: string; lat: number; lng: number };
-  updatedPath?: { id: string; pathPoints: [number, number][] };
-  locations?: Location[];
-  nodes?: RouteNode[];
   buildings?: Building[];
-  pathways?: Pathway[];
 }

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { services } from "../../../services/api";
 import { generatedMapFixture } from "../../../services/generatedMapFixture";
 import type { RouteNode } from "../../../types";
+import { MAP_DANGER } from "../mapColors";
 import { useMapEditorTestLifecycle, renderEditor, clickMap, confirmDeletePassword } from "../testing/mapEditorTestHarness";
 
 vi.mock("leaflet", async () => (await import("../testing/mapEditorMocks")).leafletMock());
@@ -141,7 +142,7 @@ describe("Map Editor preview", () => {
     expect(screen.getByTestId("point-move-tether")).toHaveAttribute("data-color", "#005931");
 
     fireEvent.change(screen.getByLabelText("Move latitude"), { target: { value: "16.7100" } });
-    expect(screen.getByTestId("point-move-tether")).toHaveAttribute("data-color", "#b42318");
+    expect(screen.getByTestId("point-move-tether")).toHaveAttribute("data-color", MAP_DANGER);
     expect(panel).toHaveClass("outside-boundary");
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));

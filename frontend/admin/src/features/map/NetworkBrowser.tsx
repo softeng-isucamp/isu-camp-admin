@@ -75,7 +75,7 @@ export function NetworkBrowser({ pathways, nodes, buildings, selected, onSelect,
   return <aside className={`map-glass-panel absolute bottom-4 left-4 top-4 z-[1000] flex w-[min(22rem,calc(100%-2rem))] flex-col overflow-hidden rounded-[22px] ${className}`} aria-label="Walking Network browser">
     <div className="flex items-start justify-between border-b border-[#dbe6df] px-4 pb-3 pt-4">
       <div><p className="text-[10px] font-extrabold tracking-[0.14em] text-[#426257]">WALKING NETWORK</p><h2 className="text-sm font-extrabold text-[#191c1d]">Browse walking network</h2></div>
-      <button type="button" onClick={onDismiss} aria-label="Dismiss Walking Network browser" className="rounded-lg px-2 py-1 text-lg leading-none text-[#365047] outline-none hover:bg-[#edf3ef] focus-visible:ring-2 focus-visible:ring-[#005931]">×</button>
+      <button type="button" onClick={onDismiss} aria-label="Dismiss Walking Network browser" className="rounded-lg px-2 py-1 text-lg leading-none text-[#365047] outline-none hover:bg-[#edf3ef] focus-visible:ring-2 focus-visible:ring-[#005931] press">×</button>
     </div>
     <div role="tablist" aria-label="Walking Network entities" className="m-3 grid grid-cols-2 rounded-xl bg-[#edf3ef] p-1">
       <button type="button" role="tab" aria-selected={tab === "pathways"} onClick={() => setTab("pathways")} className={`rounded-lg px-2 py-2 text-xs font-bold outline-none focus-visible:ring-2 focus-visible:ring-[#005931] ${tab === "pathways" ? "bg-white text-[#005931] shadow-sm" : "text-[#52655c]"}`}>Pathways</button>

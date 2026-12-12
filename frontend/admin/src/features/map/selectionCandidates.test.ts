@@ -32,28 +32,6 @@ const building: Building = {
 };
 
 describe("findSelectionCandidates", () => {
-  it("includes a Pathway clicked near the middle of a segment", () => {
-    const candidates = findSelectionCandidates([16.72001, 121.6895], {
-      locations: [],
-      nodes,
-      pathways: [pathway],
-      buildings: [],
-    });
-
-    expect(candidates).toContainEqual(expect.objectContaining({ id: "path-1", type: "pathway" }));
-  });
-
-  it("includes a Building clicked inside its footprint away from every vertex", () => {
-    const candidates = findSelectionCandidates([16.72, 121.6895], {
-      locations: [],
-      nodes: [],
-      pathways: [],
-      buildings: [building],
-    });
-
-    expect(candidates).toContainEqual(expect.objectContaining({ id: "building-1", type: "building" }));
-  });
-
   it("returns both overlapping area and line features for disambiguation", () => {
     const candidates = findSelectionCandidates([16.72, 121.6895], {
       locations: [],

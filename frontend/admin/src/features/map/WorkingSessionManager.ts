@@ -144,37 +144,12 @@ export class WorkingSessionManager {
   // Dirtiness & Checkpoint Tracking
   // ---------------------------------------------------------------------------
 
-  public get isDirty(): boolean {
-    return this.getIsDirty();
-  }
-
   public getIsDirty(): boolean {
     return this.pastOperations.length !== this.savedCheckpointIndex;
   }
 
   public getUncommittedCount(): number {
     return Math.max(0, this.pastOperations.length - this.savedCheckpointIndex);
-  }
-
-  public getUncommittedOperations(): WorkingOperation[] {
-    return this.pastOperations.slice(this.savedCheckpointIndex);
-  }
-
-  public markClean(): void {
-    this.savedCheckpointIndex = this.pastOperations.length;
-    this.notify();
-  }
-
-  public markSaved(): void {
-    this.markClean();
-  }
-
-  public reset(): void {
-    this.pastOperations = [];
-    this.activeDraft = null;
-    this.suspendedDrafts = [];
-    this.savedCheckpointIndex = 0;
-    this.notify();
   }
 
   // ---------------------------------------------------------------------------
@@ -312,16 +287,6 @@ export class WorkingSessionManager {
     this.notify();
   }
 
-  public removeSuspendedDraft(id: string): boolean {
-    const initialLength = this.suspendedDrafts.length;
-    this.suspendedDrafts = this.suspendedDrafts.filter((d) => d.id !== id);
-    const removed = this.suspendedDrafts.length < initialLength;
-    if (removed) {
-      this.notify();
-    }
-    return removed;
-  }
-
   public resumeSuspendedDraft(id: string): ActiveToolDraft | null {
     const draftIndex = this.suspendedDrafts.findIndex((d) => d.id === id);
     if (draftIndex === -1) return null;
@@ -332,34 +297,11 @@ export class WorkingSessionManager {
     this.notify();
     return resumed;
   }
-
-  public clearSuspendedDrafts(): void {
-    this.suspendedDrafts = [];
-    this.notify();
-  }
 }
 
 // -----------------------------------------------------------------------------
 // Operation Creation Helpers
 // -----------------------------------------------------------------------------
-
-export function createEntityOperation(
-  domain: SpatialDomain,
-  entityId: string,
-  entityRecord: Record<string, unknown>,
-  description?: string
-): WorkingOperation {
-  return {
-    id: generateOperationId("create"),
-    type: "create_entity",
-    domain,
-    entityId,
-    before: null,
-    after: entityRecord,
-    description: description ?? `Create ${domain} entity ${entityId}`,
-    timestamp: Date.now(),
-  };
-}
 
 export function updateGeometryOperation(
   domain: SpatialDomain,
@@ -399,38 +341,3 @@ export function updatePropertiesOperation(
   };
 }
 
-export function retireEntityOperation(
-  domain: SpatialDomain,
-  entityId: string,
-  currentRecord: Record<string, unknown>,
-  description?: string
-): WorkingOperation {
-  return {
-    id: generateOperationId("retire"),
-    type: "retire_entity",
-    domain,
-    entityId,
-    before: currentRecord,
-    after: { ...currentRecord, status: "retired" },
-    description: description ?? `Retire entity ${entityId}`,
-    timestamp: Date.now(),
-  };
-}
-
-export function restoreEntityOperation(
-  domain: SpatialDomain,
-  entityId: string,
-  retiredRecord: Record<string, unknown>,
-  description?: string
-): WorkingOperation {
-  return {
-    id: generateOperationId("restore"),
-    type: "restore_entity",
-    domain,
-    entityId,
-    before: retiredRecord,
-    after: { ...retiredRecord, status: "active" },
-    description: description ?? `Restore entity ${entityId}`,
-    timestamp: Date.now(),
-  };
-}

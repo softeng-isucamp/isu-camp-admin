@@ -30,6 +30,8 @@ export function RowActionMenu({ label, disabled = false, triggerProps, children 
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   // An ArrowUp on the trigger opens the menu on its last item; every other opening starts at the first.
   const openOnLast = useRef(false);
+  // A menu opened from the keyboard appears at once: keyboard actions are repeated too often to wait on motion.
+  const [openedByKeyboard, setOpenedByKeyboard] = useState(false);
 
   const enabledItems = () => {
     const menu = wrapperRef.current?.querySelector<HTMLElement>('[role="menu"]');
@@ -78,6 +80,7 @@ export function RowActionMenu({ label, disabled = false, triggerProps, children 
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
     openOnLast.current = event.key === "ArrowUp";
+    setOpenedByKeyboard(true);
     setOpen(true);
   };
 
@@ -133,14 +136,18 @@ export function RowActionMenu({ label, disabled = false, triggerProps, children 
         aria-haspopup="menu"
         aria-expanded={isOpen}
         disabled={disabled}
-        onClick={() => setOpen((current) => !current)}
+        onClick={(event) => {
+          // Enter and Space reach here as a click with no pointer detail.
+          setOpenedByKeyboard(event.detail === 0);
+          setOpen((current) => !current);
+        }}
         onKeyDown={onTriggerKeyDown}
       >
         •••
       </button>
       {isOpen && (
         <FittedPopover
-          className="row-action-menu"
+          className={openedByKeyboard ? "row-action-menu is-instant" : "row-action-menu"}
           role="menu"
           aria-label={label}
           onKeyDown={onMenuKeyDown}

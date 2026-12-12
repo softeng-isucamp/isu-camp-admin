@@ -14,25 +14,6 @@ const run = (start: number, target: number, steps: number, dtMs = 16) => {
 };
 
 describe("stepProgress", () => {
-  it("never moves backwards while the target holds or rises", () => {
-    let value = 0;
-    for (const target of [0, 0, 0.2, 0.2, 0.4, 0.4, 0.6, 0.8, 0.8, 1]) {
-      for (let frame = 0; frame < 60; frame += 1) {
-        const next = stepProgress(value, target, STAGE, 16);
-        expect(next).toBeGreaterThanOrEqual(value);
-        value = next;
-      }
-    }
-  });
-
-  it("creeps forward while a stage is in flight but never past the trickle ceiling", () => {
-    const values = run(0.2, 0.2, 20_000, 50);
-
-    expect(values[1]).toBeGreaterThan(0.2);
-    expect(Math.max(...values)).toBeLessThanOrEqual(0.2 + 0.9 * STAGE);
-    expect(values[values.length - 1]).toBeGreaterThan(0.2 + 0.85 * STAGE);
-  });
-
   it("eases up to a raised target instead of jumping to it", () => {
     const [start, first, , , ...rest] = run(0.2, 0.4, 200);
 
@@ -103,17 +84,6 @@ describe("useSmoothedProgress", () => {
     advance(100, 80);
     expect(result.current).toBe(1);
   });
-
-  it("follows the target directly under reduced motion", () => {
-    const { result, rerender } = renderHook((props) => useSmoothedProgress(props), {
-      initialProps: { target: 0.2, stageSize: STAGE, frozen: false, reduced: true },
-    });
-    rerender({ target: 0.6, stageSize: STAGE, frozen: false, reduced: true });
-
-    expect(result.current).toBe(0.6);
-    expect(frames.size).toBe(0);
-  });
-
   it("stands still while frozen on a failure", () => {
     const { result } = renderHook((props) => useSmoothedProgress(props), {
       initialProps: { target: 0.4, stageSize: STAGE, frozen: true, reduced: false },

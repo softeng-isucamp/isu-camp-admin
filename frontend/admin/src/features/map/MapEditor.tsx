@@ -680,7 +680,7 @@ export function MapEditor() {
   );
 
   return (
-    <div className="flex flex-col gap-4 h-[calc(100vh-100px)] min-h-[580px] p-2">
+    <div className="flex flex-col gap-4 h-[calc(100vh-76px)] min-h-[580px] px-6 pt-8 pb-2">
       <MapPageHeader />
 
       {toolSession.permissionNotice && <p role="status" className="text-sm text-amber-900">{toolSession.permissionNotice}</p>}

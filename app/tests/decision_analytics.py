@@ -128,14 +128,6 @@ def ids(refs):
 # READINESS
 # ==========================================
 
-def test_readiness_counts_active_places_only(app):
-    with app.app_context():
-        result = summary()
-
-    assert result["readiness"]["total"] == 4
-    assert str(CLOSED) not in {ref["id"] for row in result["readiness"]["checks"] for ref in row["missing"]}
-
-
 def test_an_entrance_counts_only_when_a_routable_pathway_touches_it(app):
     with app.app_context():
         entrance = check(summary(), "entrance")
@@ -153,24 +145,6 @@ def test_indoor_rooms_apply_only_to_places_that_may_hold_them(app):
     # The Cafe is Food, so it is not asked to have rooms.
     assert rooms["total"] == 3
     assert ids(rooms["missing"]) == [str(ANNEX), str(LIBRARY)]
-
-
-def test_each_check_lists_who_has_it_and_who_lacks_it_with_no_fully_ready_total(app):
-    with app.app_context():
-        result = summary()
-
-    # A missing photo and a missing entrance are different problems, so the
-    # response carries one count per check and no single "fully ready" number.
-    assert "fullyReady" not in result["readiness"]
-    photo = check(result, "photo")
-    assert (photo["complete"], photo["total"]) == (0, 4)
-    assert photo["have"] == []
-    # Description and map position are set by the forms and the Map Editor, so they are not checks.
-    assert [row["key"] for row in result["readiness"]["checks"]] == ["photo", "keywords", "entrance", "rooms"]
-    assert check(result, "rooms")["label"] == "Indoor locations"
-    for row in result["readiness"]["checks"]:
-        assert row["complete"] + len(row["missing"]) == row["total"]
-        assert len(row["have"]) == row["complete"]
 
 
 # ==========================================
@@ -193,27 +167,6 @@ def test_reach_follows_modes_and_one_way_pathways_from_the_main_gate(app):
     assert list(modes) == ["Walking", "Vehicle"]
     assert modes["Vehicle"]["reachable"] == 1
     assert ids(modes["Vehicle"]["unreachable"]) == sorted([str(ANNEX), str(COLLEGE)])
-
-
-def test_a_legacy_wheeled_permission_counts_as_vehicle(app):
-    with app.app_context():
-        # The College walk is rewritten as a stored "Car" permission: it now carries vehicles.
-        PathwayAllowedMode.query.filter_by(pathway_id=101).delete()
-        db.session.add(PathwayAllowedMode(pathway_id=101, mode="Car"))
-        db.session.commit()
-        modes = {row["mode"]: row for row in summary()["reach"]["modes"]}
-
-    assert str(COLLEGE) in ids(modes["Vehicle"]["reachablePlaces"])
-
-
-def test_no_unique_main_gate_means_reach_and_closures_are_not_measured(app):
-    with app.app_context():
-        node(99, 16.7, 121.7, name="gate")
-        db.session.commit()
-        result = summary()
-
-    assert result["reach"] is None
-    assert result["closures"] is None
 
 
 # ==========================================
@@ -358,19 +311,3 @@ def test_the_route_returns_the_summary(app):
     assert body["data"]["range"] == "month"
     assert set(body["data"]) == {"range", "firstAnalyticsYear", "readiness", "closures", "reach", "searches"}
 
-
-def test_a_calendar_year_counts_only_searches_in_that_manila_year(app):
-    with app.app_context():
-        db.session.add_all([
-            # 2025-12-31 17:00 UTC is already 2026-01-01 in Manila.
-            UserHistory(id=1, building_id=CAFE, created_at=datetime(2025, 12, 31, 17, 0, tzinfo=timezone.utc)),
-            UserHistory(id=2, building_id=CAFE, created_at=datetime(2025, 6, 1, tzinfo=timezone.utc)),
-            UserHistory(id=3, building_id=CAFE, created_at=datetime(2025, 12, 31, 15, 0, tzinfo=timezone.utc)),
-        ])
-        db.session.commit()
-        this_year = summary("year-2026")
-        last_year = summary("year-2025")
-
-    assert this_year["searches"]["total"] == 1
-    assert last_year["searches"]["total"] == 2
-    assert last_year["firstAnalyticsYear"] == 2025

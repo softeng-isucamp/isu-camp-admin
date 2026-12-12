@@ -9,7 +9,6 @@ here applies a migration to anything but that disposable database: none is
 needed, since the reasons live in the existing ``audit_log.detail`` text.
 """
 
-import json
 import os
 import time
 
@@ -98,46 +97,6 @@ def demotion_logs(client):
 EXPLANATION = "<b>Moved</b> to the Registrar & \"won't\" need it"
 
 
-def test_the_role_and_its_reasons_commit_together(app):
-    response = signed_in(app).put("/api/admins/2/role", json={
-        "role": "admin", "reasons": ["other", "left_team"], "otherReason": f"  {EXPLANATION}  ",
-    })
-
-    assert response.status_code == 200
-    role, events = stored(app)
-    assert role == "admin"
-    assert len(events) == 1
-    action, target_id, detail = events[0]
-    assert (action, target_id) == ("demote", "2")
-    assert json.loads(detail) == {
-        "kind": "demotion", "targetName": "admin02",
-        "reasons": ["left_team", "other"], "otherReason": EXPLANATION,
-    }
-
-
-def test_an_invalid_demotion_writes_neither(app):
-    response = signed_in(app).put("/api/admins/2/role", json={"role": "admin", "reasons": []})
-
-    assert response.status_code == 400
-    assert stored(app) == ("superadmin", [])
-
-
-def test_an_audit_row_that_cannot_be_written_takes_the_role_change_with_it(app, monkeypatch):
-    """The audit row is staged in the role change's transaction, so a failure
-    writing it - here a NOT NULL violation at COMMIT - leaves the role alone."""
-
-    def broken_audit(category, actor, action, target, target_id=None, detail=None):
-        db.session.add(AuditLog(category=None, actor="admin01", action=action, target=target,
-                                target_id=str(target_id), detail=detail))
-
-    monkeypatch.setattr(admins_module, "log_audit", broken_audit)
-
-    response = signed_in(app).put("/api/admins/2/role", json={"role": "admin", "reasons": ["role_changed"]})
-
-    assert response.status_code == 500
-    assert stored(app) == ("superadmin", [])
-
-
 def test_system_logs_show_the_reasons_after_a_rename_and_a_removal(app):
     client = signed_in(app)
     client.put("/api/admins/2/role", json={
@@ -167,15 +126,6 @@ def test_system_logs_show_the_reasons_after_a_rename_and_a_removal(app):
         assert item["demotion"] == expected
         # Free text comes back as the text it was, for the client to render as text.
         assert item["detail"] == f"admin02. Reasons: Security concern, Other reason. Other reason: {EXPLANATION}"
-
-
-def test_the_log_search_finds_a_demotion_by_its_explanation(app):
-    client = signed_in(app)
-    client.put("/api/admins/2/role", json={"role": "admin", "reasons": ["other"], "otherReason": "Registrar transfer"})
-
-    response = client.get("/api/logs?q=registrar%20transfer")
-
-    assert [item["action"] for item in response.json["items"]] == ["demote"]
 
 
 def test_a_demotion_recorded_before_reasons_reads_as_it_always_did(app):

@@ -15,7 +15,6 @@ here; a single one left comparing plaintext would lock out the first account
 to change its password.
 """
 
-import os
 import secrets
 
 from werkzeug.security import check_password_hash, generate_password_hash

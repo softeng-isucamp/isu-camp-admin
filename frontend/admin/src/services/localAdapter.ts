@@ -1,6 +1,6 @@
 import type { AccountProfile, ProfileChanges, PasswordChange } from "./profile";
 import type { AccountStatus, AdminPermissions, Building, Location, LocationDraft, Pathway, RouteNode, Session } from "../types";
-import { canContainLocations, isPlace, locationPolicy, placeClassificationOf } from "../lib/locationPolicy";
+import { isPlace, locationPolicy, placeClassificationOf } from "../lib/locationPolicy";
 import { pointInPolygon } from "../features/map/campusBoundary";
 import { AuthError, RateLimitError, RequestError, fieldErrorsOf } from "./errors";
 import { EMAIL_IN_USE_MESSAGE, emailInUse, normalizeEmail } from "./fixtureEmails";
@@ -317,18 +317,6 @@ export const createLocalAdapter = (mapData: LocalMapData, storage: Storage | nul
         location.lng = lng;
         location.positioned = lat !== null && lng !== null;
         return structuredClone(location);
-      },
-      savePosition: (id: string, lat: number | null, lng: number | null): Location => {
-        const location = mapData.locations.find((item) => item.id === id);
-        if (!location) throw new Error("That location no longer exists. Reload the page.");
-        if (!isPlace(location) || canContainLocations(placeClassificationOf(location)) || location.parentId !== null) throw new Error("Only standalone Food, Parking, and Facility records can own an outdoor position.");
-        if ((lat === null) !== (lng === null)) throw new Error("The marker position is invalid. Place the marker again.");
-        if (lat !== null && (!Number.isFinite(lat) || lat < -90 || lat > 90)) throw new Error("The marker position is invalid. Place the marker again.");
-        if (lng !== null && (!Number.isFinite(lng) || lng < -180 || lng > 180)) throw new Error("The marker position is invalid. Place the marker again.");
-        location.lat = lat;
-        location.lng = lng;
-        location.positioned = lat !== null && lng !== null;
-        return location;
       },
       save: (draft: LocationDraft): Location => {
         const location: Location = { ...draft, id: draft.id || `loc-${Date.now()}` };

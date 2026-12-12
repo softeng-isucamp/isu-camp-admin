@@ -4,15 +4,13 @@ import { TileLayer } from "react-leaflet";
 /** The Map Editor page header. */
 export function MapPageHeader() {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 bg-white px-5 py-3 rounded-[24px] border border-[#e1e3e4] shadow-sm shrink-0">
-      <div className="flex items-center gap-4">
-        <PageIcon name="map" />
-        <div>
-          <h1 className="text-xl font-bold text-[#191c1d] leading-tight">Interactive Map Editor</h1>
-          <p className="text-sm text-[#4c5751]">Plot locations, calibrate route nodes, and adjust pathway curve vertices</p>
-        </div>
+    // The shared module header, compact so the map keeps the height.
+    <div className="page-hero is-compact shrink-0">
+      <PageIcon name="map" />
+      <div>
+        <h1>Interactive Map Editor</h1>
+        <p>Plot locations, calibrate route nodes, and adjust pathway curve vertices</p>
       </div>
-
     </div>
   );
 }

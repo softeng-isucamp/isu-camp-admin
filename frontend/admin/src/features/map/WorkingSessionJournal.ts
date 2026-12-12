@@ -19,13 +19,11 @@ export interface StoredWorkingSession {
 export interface WorkingSessionStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
-  removeItem(key: string): void;
 }
 
 export interface WorkingSessionJournal {
   load(key: WorkingSessionKey): StoredWorkingSession | null;
   save(key: WorkingSessionKey, session: StoredWorkingSession): void;
-  clear(key: WorkingSessionKey): void;
 }
 
 const storageKey = ({ administratorId, projectId }: WorkingSessionKey) =>
@@ -121,9 +119,6 @@ export function createWorkingSessionJournal(storage: WorkingSessionStorage): Wor
     },
     save(key, session) {
       storage.setItem(storageKey(key), JSON.stringify(session));
-    },
-    clear(key) {
-      storage.removeItem(storageKey(key));
     },
   };
 }

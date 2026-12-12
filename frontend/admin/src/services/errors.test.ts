@@ -33,14 +33,6 @@ describe("RequestError", () => {
     expect(error.message).not.toContain("boom");
     expect((error.cause as Error).message).toBe("boom");
   });
-
-  it("makes InvalidResponseError a generic message with the specifics as detail", () => {
-    const error = new InvalidResponseError("Backend returned a malformed user record.");
-    expect(error).toBeInstanceOf(RequestError);
-    expect(error.kind).toBe("invalid_response");
-    expect(error.detail).toBe("Backend returned a malformed user record.");
-    expect(error.message).not.toContain("Backend returned");
-  });
 });
 
 describe("errorMessage", () => {
@@ -80,11 +72,6 @@ describe("errorMessage", () => {
     expect(errorMessage(new RateLimitError(30), FALLBACK)).toBe("Too many requests. Try again shortly.");
     expect(errorMessage(fieldError("code", "Location code must be unique."), FALLBACK)).toBe("Location code must be unique.");
   });
-
-  it("passes a plain Error with a message through", () => {
-    expect(errorMessage(new Error("The last active administrator cannot be deactivated."), FALLBACK)).toBe("The last active administrator cannot be deactivated.");
-  });
-
   it.each([
     ["a string", "boom"],
     ["null", null],

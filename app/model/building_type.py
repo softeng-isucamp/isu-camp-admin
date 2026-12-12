@@ -37,20 +37,6 @@ class BuildingType(db.Model):
         default=False,
     )
 
-    def to_dict(self):
-        return {
-            "name": self.type_name,
-            "description": self.description,
-            "canContainLocations": bool(self.can_contain_locations),
-        }
-
-
-def all_types():
-    """Every Place type, in the order the directory lists them."""
-
-    return BuildingType.query.order_by(BuildingType.type_id).all()
-
-
 def find_type(name):
     """The type row called ``name``, or None when the vocabulary has no such name.
 

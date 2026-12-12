@@ -2,8 +2,6 @@ import { useCallback, useState } from "react";
 import type { Building, Location, Pathway, RouteNode } from "../../../types";
 
 type Identified = { id: string };
-export type OverlayCollection = "locations" | "nodes" | "pathways" | "buildings";
-
 const withPut = <T extends Identified>(items: T[], puts: T[], replacing: readonly string[] = []) => [
   ...items.filter((item) => !replacing.includes(item.id) && !puts.some((put) => put.id === item.id)),
   ...puts,

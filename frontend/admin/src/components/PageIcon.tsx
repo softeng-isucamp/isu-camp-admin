@@ -1,9 +1,23 @@
 import type { ReactNode } from "react";
 
-export type PageIconName = "map" | "locations" | "users" | "logs" | "profile";
+export type PageIconName = "dashboard" | "analytics" | "map" | "locations" | "users" | "logs" | "profile";
 
 // One stroke family (24px grid, 1.8 stroke, round caps) so every module header reads as a set.
 const glyphs: Record<PageIconName, ReactNode> = {
+  dashboard: (
+    <>
+      <rect x="3.5" y="3.5" width="7" height="8" rx="1.5" />
+      <rect x="13.5" y="3.5" width="7" height="5" rx="1.5" />
+      <rect x="13.5" y="11.5" width="7" height="9" rx="1.5" />
+      <rect x="3.5" y="14.5" width="7" height="6" rx="1.5" />
+    </>
+  ),
+  analytics: (
+    <>
+      <path d="M3.5 3.5v17h17" />
+      <path d="M8 16.5v-4M12 16.5v-8M16 16.5v-6M20 16.5V6.5" />
+    </>
+  ),
   map: (
     <>
       <path d="M9 4 3.5 6.2v13.6L9 17.6l6 2.4 5.5-2.2V4.2L15 6.4 9 4Z" />

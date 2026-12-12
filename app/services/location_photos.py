@@ -53,22 +53,6 @@ def find_photo(record, photo_id):
     )
 
 
-def find_cover(record):
-    """This owner's cover photo, with its bytes, or None.
-
-    The cover is what the single-image /photo endpoint serves. It used to be a
-    copy kept in ``building.photo`` / ``location.photo``; the ``is_cover`` flag
-    is now the only place the choice is recorded.
-    """
-    model, column, owner_id = gallery_of(record)
-    return (
-        model.query
-        .options(db.undefer(model.content))
-        .filter_by(**{column: owner_id, "is_cover": True})
-        .first()
-    )
-
-
 def read_gallery_change(request):
     uploads = request.files.getlist("photos")
     changed = bool(uploads) or "removePhotoIds" in request.form or "coverIndex" in request.form
