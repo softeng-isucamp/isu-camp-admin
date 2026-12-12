@@ -269,6 +269,10 @@ ALLOWED_ORIGINS = [
     "http://127.0.0.1:5173",
     "http://127.0.0.1:5174",
 ]
+for _extra_origin in os.getenv("EXTRA_CORS_ORIGINS", "").split(","):
+    _extra_origin = _extra_origin.strip()
+    if _extra_origin and _extra_origin not in ALLOWED_ORIGINS:
+        ALLOWED_ORIGINS.append(_extra_origin)
 
 # flask-cors owns every CORS header, preflight included. An earlier
 # ``after_request`` here set the same headers by hand; because Flask runs
@@ -488,6 +492,6 @@ if __name__ == "__main__":
 
     app.run(
         host="127.0.0.1",
-        port=5000,
-        debug=True
+        port=int(os.getenv("FLASK_PORT", "5000")),
+        debug=os.getenv("FLASK_DEBUG", "true").strip().lower() not in {"0", "false", "no"},
     )

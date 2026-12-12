@@ -961,7 +961,7 @@ const addAudit = (
 ) => {
   localAuditEntries.unshift({
     id: `a-${Date.now()}`,
-    actor: "admin01",
+    actor: localAdapter.directory.viewer()?.username ?? "admin01",
     action,
     target,
     targetId,
@@ -1003,7 +1003,7 @@ const sessionFromAdmin = (admin: { id: string; username: string; email?: unknown
 };
 
 const locationAuditActions = new Set([
-  "Updated Location", "Positioned Location", "Deleted Location",
+  "Created Location", "Updated Location", "Positioned Location", "Deleted Location",
 ]);
 
 const enrichLegacyLocationAuditIds = () => {
@@ -1579,9 +1579,10 @@ export const services: Services = {
       });
       if (!evaluation.valid) throw new LocationPolicyError(evaluation.issues);
 
+      const isCreate = !location.id;
       const saved = localAdapter.locations.save(normalized);
       if (gallery !== undefined) photoGalleryCache.set(photoGalleryKey(saved.id, backendLocationType(saved)), gallery);
-      addAudit("Updated Location", saved.name, "Admin", saved.id);
+      addAudit(isCreate ? "Created Location" : "Updated Location", saved.name, "Admin", saved.id);
       return wait(clone(saved));
     },
 

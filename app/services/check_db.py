@@ -38,6 +38,26 @@ def _safe_url(database_url):
     return urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, ""))
 
 
+def live_database_reason(database_url):
+    """Return a human-readable reason if database_url targets a live database, else None."""
+    parsed = urlsplit(database_url)
+    host = (parsed.hostname or "").lower()
+    dbname = parsed.path.lstrip("/").lower()
+
+    if host in {"supabase.co", "supabase.com"} or host.endswith((".supabase.co", ".supabase.com")):
+        return "points at a Supabase host (live database)"
+    if dbname == "kumpas":
+        return "points at the live 'kumpas' database (use 'kumpas_dev' for local work)"
+    return None
+
+
+def _allow_live_enabled(argv=None):
+    args = argv if argv is not None else sys.argv[1:]
+    if "--allow-live" in args:
+        return True
+    return os.getenv("ALLOW_LIVE_DB", "").strip().lower() in {"1", "true", "yes"}
+
+
 def _fail(message, hint=None):
     # stdout is block-buffered when the dev script captures it, so flush first or
     # these lines appear above the progress line they follow.
@@ -48,12 +68,19 @@ def _fail(message, hint=None):
     return 1
 
 
-def main():
+def main(argv=None):
     database_url = os.getenv("SUPABASE_DATABASE_URL")
     if not database_url:
         return _fail(
             "SUPABASE_DATABASE_URL is not set.",
             f"Add it to {os.path.join(ROOT_DIR, '.env')} or app/services/.env.",
+        )
+
+    live_reason = live_database_reason(database_url)
+    if live_reason and not _allow_live_enabled(argv):
+        return _fail(
+            f"Refusing to connect to a live database ({_safe_url(database_url)}): {live_reason}.",
+            "Point SUPABASE_DATABASE_URL at kumpas_dev in .env, or pass --allow-live / ALLOW_LIVE_DB=1 if you intentionally want live.",
         )
 
     print(f"[DB] Connecting to {_safe_url(database_url)}")
