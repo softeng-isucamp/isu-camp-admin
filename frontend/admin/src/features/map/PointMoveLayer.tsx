@@ -1,10 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Marker, Polyline, Tooltip, useMap } from "react-leaflet";
 import L from "leaflet";
 import { pointOnCampus, type MapPoint } from "./campusBoundary";
 import { ghostPointIcon, movingPointIcon } from "./mapIcons";
 import { MAP_DANGER } from "./mapColors";
-import { findPointSnap, type PointSnapTarget } from "./pointInteractions";
+import {
+  distanceInMeters,
+  findPointSnap,
+  findPreprojectedPointSnap,
+  preprojectSnapTargets,
+  type PointSnapTarget,
+  type ProjectedSnapTarget,
+} from "./pointInteractions";
 
 interface PointMoveLayerProps {
   origin: MapPoint;
@@ -19,7 +26,7 @@ interface PointMoveLayerProps {
   onDraggingChange: (dragging: boolean) => void;
 }
 
-export function PointMoveLayer({
+export const PointMoveLayer = memo(function PointMoveLayer({
   origin,
   position,
   snapTargets,
@@ -33,51 +40,64 @@ export function PointMoveLayer({
 }: PointMoveLayerProps) {
   const map = useMap();
   const movingMarkerRef = useRef<L.Marker>(null);
+  const tetherRef = useRef<L.Polyline>(null);
+  const badgeRef = useRef<HTMLSpanElement>(null);
+  const projectedTargetsRef = useRef<ProjectedSnapTarget[] | null>(null);
+  const lastOutsideRef = useRef(outsideBoundary);
+  lastOutsideRef.current = outsideBoundary;
+
+  const setOutsideClass = (isOutside: boolean) => {
+    const element = movingMarkerRef.current?.getElement?.();
+    element?.classList.toggle("outside-boundary", isOutside);
+    element?.querySelector(".point-moving-marker")?.classList.toggle("outside-boundary", isOutside);
+  };
+
   useEffect(() => {
     const marker = movingMarkerRef.current;
-    const applyOutsideBoundary = () => {
-      const element = marker?.getElement();
-      element?.classList.toggle("outside-boundary", outsideBoundary);
-      element?.querySelector(".point-moving-marker")?.classList.toggle("outside-boundary", outsideBoundary);
-    };
+    const applyOutsideBoundary = () => setOutsideClass(outsideBoundary);
     applyOutsideBoundary();
-    marker?.on("add", applyOutsideBoundary);
+    marker?.on?.("add", applyOutsideBoundary);
     return () => {
-      marker?.off("add", applyOutsideBoundary);
+      marker?.off?.("add", applyOutsideBoundary);
     };
   }, [outsideBoundary]);
+
+  const projectPoint = ([lat, lng]: MapPoint) => {
+    const projected = map.latLngToContainerPoint(L.latLng(lat, lng));
+    return { x: projected.x, y: projected.y };
+  };
+  const unprojectPoint = ({ x, y }: { x: number; y: number }): MapPoint => {
+    const latLng = map.containerPointToLatLng(L.point(x, y));
+    return [latLng.lat, latLng.lng];
+  };
+
   const resolvePosition = (event: L.LeafletEvent) => {
     const candidateLatLng = (event.target as L.Marker).getLatLng();
     const candidate: MapPoint = [candidateLatLng.lat, candidateLatLng.lng];
-    const snap = findPointSnap(
-      candidate,
-      snapTargets,
-      ([lat, lng]) => {
-        const projected = map.latLngToContainerPoint(L.latLng(lat, lng));
-        return { x: projected.x, y: projected.y };
-      },
-      ({ x, y }) => {
-        const latLng = map.containerPointToLatLng(L.point(x, y));
-        return [latLng.lat, latLng.lng];
-      },
-    );
+    const snap = projectedTargetsRef.current
+      ? findPreprojectedPointSnap(candidate, projectedTargetsRef.current, projectPoint, unprojectPoint)
+      : findPointSnap(candidate, snapTargets, projectPoint, unprojectPoint);
     return { point: snap?.point ?? candidate, snapped: Boolean(snap) };
   };
+
+  const tetherPositions = useMemo<[MapPoint, MapPoint]>(() => [origin, position], [origin, position]);
+  const tetherPathOptions = useMemo(() => ({
+    className: "point-move-tether",
+    color: outsideBoundary ? MAP_DANGER : "#005931",
+    dashArray: "6 6",
+    weight: 2,
+  }), [outsideBoundary]);
 
   return (
     <>
       <Marker position={origin} icon={ghostPointIcon} />
       <Polyline
-        positions={[origin, position]}
-        pathOptions={{
-          className: "point-move-tether",
-          color: outsideBoundary ? MAP_DANGER : "#005931",
-          dashArray: "6 6",
-          weight: 2,
-        }}
+        ref={tetherRef}
+        positions={tetherPositions}
+        pathOptions={tetherPathOptions}
       >
         <Tooltip permanent direction="center" className="point-move-tether-badge">
-          <span data-testid="point-move-tether-badge">
+          <span ref={badgeRef} data-testid="point-move-tether-badge">
             Δ {distanceMeters.toFixed(1)}m {snapped && "(Snapped)"}
           </span>
         </Tooltip>
@@ -88,16 +108,40 @@ export function PointMoveLayer({
         icon={movingPointIcon}
         draggable
         eventHandlers={{
-          dragstart: () => onDraggingChange(true),
+          dragstart: () => {
+            projectedTargetsRef.current = preprojectSnapTargets(snapTargets, projectPoint);
+            onDraggingChange(true);
+          },
           drag: (event) => {
             const resolved = resolvePosition(event);
-            onPositionChange(resolved.point, resolved.snapped);
+            const tether = tetherRef.current;
+            if (tether && typeof tether.setLatLngs === "function") {
+              if (resolved.snapped) {
+                (event.target as L.Marker).setLatLng?.(resolved.point);
+              }
+              tether.setLatLngs([origin, resolved.point]);
+              const isOutside = !pointOnCampus(resolved.point, campusBoundary);
+              if (isOutside !== lastOutsideRef.current) {
+                lastOutsideRef.current = isOutside;
+                tether.setStyle?.({ color: isOutside ? MAP_DANGER : "#005931" });
+                setOutsideClass(isOutside);
+              }
+              if (badgeRef.current) {
+                const dist = distanceInMeters(origin, resolved.point);
+                badgeRef.current.textContent = `Δ ${dist.toFixed(1)}m${resolved.snapped ? " (Snapped)" : ""}`;
+              }
+            } else {
+              onPositionChange(resolved.point, resolved.snapped);
+            }
           },
           dragend: (event) => {
             const resolved = resolvePosition(event);
+            projectedTargetsRef.current = null;
             if (pointOnCampus(resolved.point, campusBoundary)) {
               onPositionChange(resolved.point, resolved.snapped);
             } else {
+              tetherRef.current?.setLatLngs?.([origin, position]);
+              movingMarkerRef.current?.setLatLng?.(position);
               onDropRejected();
             }
             onDraggingChange(false);
@@ -106,7 +150,7 @@ export function PointMoveLayer({
       />
     </>
   );
-}
+});
 
 interface PointCoordinateInputsProps {
   position: MapPoint;

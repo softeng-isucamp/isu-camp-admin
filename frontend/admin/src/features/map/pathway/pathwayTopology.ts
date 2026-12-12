@@ -97,34 +97,96 @@ function interiorSegmentIntersection(
     : null;
 }
 
+function pathwayCoordinatesFromMap(
+  pathway: Pathway,
+  nodeById: ReadonlyMap<string, RouteNode>,
+): GeographicCoordinate[] | null {
+  const source = nodeById.get(pathway.sourceNodeId);
+  const destination = nodeById.get(pathway.destinationNodeId);
+  return source && destination
+    ? [
+      { latitude: source.lat, longitude: source.lng },
+      ...pathway.pathPoints.map(([latitude, longitude]) => ({ latitude, longitude })),
+      { latitude: destination.lat, longitude: destination.lng },
+    ]
+    : null;
+}
+
+function coordinatesBounds(coordinates: readonly GeographicCoordinate[]): [number, number, number, number] {
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  for (let i = 0; i < coordinates.length; i += 1) {
+    const { latitude, longitude } = coordinates[i];
+    if (latitude < minLat) minLat = latitude;
+    if (latitude > maxLat) maxLat = latitude;
+    if (longitude < minLng) minLng = longitude;
+    if (longitude > maxLng) maxLng = longitude;
+  }
+  return [minLat, maxLat, minLng, maxLng];
+}
+
 export function findPathwayCrossings(pathways: Pathway[], nodes: RouteNode[]): PathwayCrossing[] {
   const crossings: PathwayCrossing[] = [];
-  pathways.forEach((pathwayA, pathwayAIndex) => {
-    const coordinatesA = pathwayCoordinates(pathwayA, nodes);
-    if (!coordinatesA || pathwayA.status === "Closed") return;
-    pathways.slice(pathwayAIndex + 1).forEach((pathwayB) => {
-      const coordinatesB = pathwayCoordinates(pathwayB, nodes);
-      if (!coordinatesB || pathwayB.status === "Closed") return;
-      for (let aIndex = 0; aIndex < coordinatesA.length - 1; aIndex += 1) {
+  const nodeById = new Map<string, RouteNode>();
+  for (const node of nodes) nodeById.set(node.id, node);
+
+  const prepared: {
+    id: string;
+    coordinates: GeographicCoordinate[];
+    bounds: [number, number, number, number];
+  }[] = [];
+  for (const pathway of pathways) {
+    if (pathway.status === "Closed") continue;
+    const coordinates = pathwayCoordinatesFromMap(pathway, nodeById);
+    if (!coordinates) continue;
+    prepared.push({ id: pathway.id, coordinates, bounds: coordinatesBounds(coordinates) });
+  }
+
+  const endpointTolerance = 1e-7;
+  const isRouteNodeEndpoint = (coordinates: GeographicCoordinate[], point: GeographicCoordinate) => {
+    const first = coordinates[0];
+    const last = coordinates[coordinates.length - 1];
+    return (Math.abs(first.latitude - point.latitude) < endpointTolerance && Math.abs(first.longitude - point.longitude) < endpointTolerance)
+      || (Math.abs(last.latitude - point.latitude) < endpointTolerance && Math.abs(last.longitude - point.longitude) < endpointTolerance);
+  };
+
+  for (let aIdx = 0; aIdx < prepared.length; aIdx += 1) {
+    const entryA = prepared[aIdx];
+    const [aMinLat, aMaxLat, aMinLng, aMaxLng] = entryA.bounds;
+    const coordinatesA = entryA.coordinates;
+
+    for (let bIdx = aIdx + 1; bIdx < prepared.length; bIdx += 1) {
+      const entryB = prepared[bIdx];
+      const [bMinLat, bMaxLat, bMinLng, bMaxLng] = entryB.bounds;
+      if (
+        aMaxLat + endpointTolerance < bMinLat
+        || bMaxLat + endpointTolerance < aMinLat
+        || aMaxLng + endpointTolerance < bMinLng
+        || bMaxLng + endpointTolerance < aMinLng
+      ) {
+        continue;
+      }
+
+      const coordinatesB = entryB.coordinates;
+      let found = false;
+      for (let aIndex = 0; aIndex < coordinatesA.length - 1 && !found; aIndex += 1) {
         for (let bIndex = 0; bIndex < coordinatesB.length - 1; bIndex += 1) {
           const point = interiorSegmentIntersection(
             coordinatesA[aIndex], coordinatesA[aIndex + 1],
             coordinatesB[bIndex], coordinatesB[bIndex + 1],
           );
           if (point) {
-            const isRouteNodeEndpoint = (coordinates: GeographicCoordinate[]) =>
-              [coordinates[0], coordinates[coordinates.length - 1]].some((endpoint) =>
-                Math.abs(endpoint.latitude - point.latitude) < 1e-7
-                && Math.abs(endpoint.longitude - point.longitude) < 1e-7,
-              );
-            if (isRouteNodeEndpoint(coordinatesA) || isRouteNodeEndpoint(coordinatesB)) continue;
-            crossings.push({ pathwayAId: pathwayA.id, pathwayBId: pathwayB.id, point });
-            return;
+            if (isRouteNodeEndpoint(coordinatesA, point) || isRouteNodeEndpoint(coordinatesB, point)) continue;
+            crossings.push({ pathwayAId: entryA.id, pathwayBId: entryB.id, point });
+            found = true;
+            break;
           }
         }
       }
-    });
-  });
+    }
+  }
   return crossings;
 }
 

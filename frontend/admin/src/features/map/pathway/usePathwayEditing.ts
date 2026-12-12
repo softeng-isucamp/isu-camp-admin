@@ -78,6 +78,30 @@ export function usePathwayEditing({
   const [pathStartNodeId, setPathStartNodeId] = useState<string | null>(null);
   const [pathDraftDirty, setPathDraftDirty] = useState(false);
 
+  const geometryPathways = useMemo(() => {
+    const merged = overlayChanges(directoryPathways, overlay.pathways);
+    const visible = merged.filter((item) => !overlay.deletedPathwayIds.includes(item.id));
+    if (!editingPathId) return visible;
+    return visible.map((item) => item.id === editingPathId
+      ? {
+        ...item,
+        sourceNodeId: pathwayDraft?.id === editingPathId ? pathwayDraft.sourceNodeId : item.sourceNodeId,
+        destinationNodeId: pathwayDraft?.id === editingPathId ? pathwayDraft.destinationNodeId : item.destinationNodeId,
+        status: pathwayDraft?.id === editingPathId ? pathwayDraft.status : item.status,
+        pathPoints,
+      }
+      : item);
+  }, [
+    overlay.deletedPathwayIds,
+    directoryPathways,
+    editingPathId,
+    overlay.pathways,
+    pathwayDraft?.id,
+    pathwayDraft?.sourceNodeId,
+    pathwayDraft?.destinationNodeId,
+    pathwayDraft?.status,
+    pathPoints,
+  ]);
   const currentPathways = useMemo(() => {
     const merged = overlayChanges(directoryPathways, overlay.pathways);
     const visible = merged.filter((item) => !overlay.deletedPathwayIds.includes(item.id));
@@ -86,8 +110,8 @@ export function usePathwayEditing({
       : item) : visible;
   }, [overlay.deletedPathwayIds, directoryPathways, editingPathId, overlay.pathways, pathwayDraft, pathPoints]);
   const pathwayCrossings = useMemo(
-    () => findPathwayCrossings(currentPathways, currentNodes),
-    [currentNodes, currentPathways],
+    () => findPathwayCrossings(geometryPathways, currentNodes),
+    [currentNodes, geometryPathways],
   );
   const selectedPath = selectedPathId ? currentPathways.find((item) => item.id === selectedPathId) : undefined;
   const activePathway = currentPathways.find((p) => p.id === editingPathId);
@@ -266,17 +290,13 @@ export function usePathwayEditing({
       overlay.putPathways([persistedPath], [editingPathId, target.id]);
       setPathwayDraft({ ...persistedPath });
       setPathwayDraftOriginal({ ...persistedPath });
-      try {
-        await refreshMapData();
-      } catch (cause) {
-        reportError(cause);
-        setError("Your pathway changes were saved, but the map could not refresh. Reload the map to see them.");
-        endSaving();
-        return false;
-      }
       const src = directoryNodes.find((n) => n.id === target.sourceNodeId);
       const dst = directoryNodes.find((n) => n.id === target.destinationNodeId);
       overlay.ensureNodes([src, dst].filter((node): node is RouteNode => Boolean(node)));
+      void refreshMapData().catch((cause) => {
+        reportError(cause);
+        setError("Your pathway changes were saved, but the map could not refresh. Reload the map to see them.");
+      });
     }
     endSaving();
     return true;
@@ -320,22 +340,30 @@ export function usePathwayEditing({
     }
   };
 
-  const pathwayFrame = selectedPath && pathwayDraft?.id === selectedPath.id
-    ? { ...pathwayDraft, pathPoints: editingPathId === selectedPath.id ? pathPoints : pathwayDraft.pathPoints }
-    : selectedPath ?? activePathway;
-  const namedPathwayFrame = pathwayFrame ? pathwayWithSuggestedName(pathwayFrame, currentNodes) : null;
-  const pathwayFrameIssues = namedPathwayFrame
-    ? validatePathwayDraft(namedPathwayFrame, currentNodes, campusBoundary, {
-      existingPathways: currentPathways.filter((pathway) => pathway.id !== namedPathwayFrame.id),
-      requireActiveEndpoints: true,
-    })
-    : [];
-  const pathwayFrameDirty = Boolean(
+  const pathwayFrame = useMemo(() => (
+    selectedPath && pathwayDraft?.id === selectedPath.id
+      ? { ...pathwayDraft, pathPoints: editingPathId === selectedPath.id ? pathPoints : pathwayDraft.pathPoints }
+      : selectedPath ?? activePathway
+  ), [activePathway, editingPathId, pathPoints, pathwayDraft, selectedPath]);
+  const namedPathwayFrame = useMemo(
+    () => (pathwayFrame ? pathwayWithSuggestedName(pathwayFrame, currentNodes) : null),
+    [pathwayFrame, currentNodes],
+  );
+  const pathwayFrameIssues = useMemo(
+    () => (namedPathwayFrame
+      ? validatePathwayDraft(namedPathwayFrame, currentNodes, campusBoundary, {
+        existingPathways: currentPathways.filter((pathway) => pathway.id !== namedPathwayFrame.id),
+        requireActiveEndpoints: true,
+      })
+      : []),
+    [campusBoundary, currentNodes, currentPathways, namedPathwayFrame],
+  );
+  const pathwayFrameDirty = useMemo(() => Boolean(
     namedPathwayFrame && (
       (pathwayDraftOriginal && JSON.stringify(namedPathwayFrame) !== JSON.stringify(pathwayDraftOriginal))
       || (!pathwayDraftOriginal && provisionalPathwayId === namedPathwayFrame.id)
     ),
-  );
+  ), [namedPathwayFrame, pathwayDraftOriginal, provisionalPathwayId]);
   const startConversion = (currentBuildings: readonly Building[]) => {
     if (!can("add")) return;
     if (!activePathway || selectedPathPointIndex === null || !pathPoints[selectedPathPointIndex] || pathwayFrameDirty || pathDraftDirty) return;
@@ -405,7 +433,9 @@ export function usePathwayEditing({
       setPathDraftDirty(false);
       onConverted(result.node.id);
       setError("");
-      await refreshMapData();
+      void refreshMapData().catch((cause) => {
+        reportError(cause);
+      });
     } catch (cause) {
       setError(errorMessage(cause, "The path point couldn't be converted to a route node. Reload the map to check, then try again.", { mutation: true }));
     } finally {
@@ -446,16 +476,13 @@ export function usePathwayEditing({
     setPathwayDraftOriginal({ ...persisted });
     setPathwayDraft({ ...persisted });
     setPathPoints([...persisted.pathPoints]);
-    try {
-      await refreshMapData();
-      setPathDraftDirty(false);
-      setError("");
-    } catch (cause) {
+    setPathDraftDirty(false);
+    setError("");
+    endSaving();
+    void refreshMapData().catch((cause) => {
       reportError(cause);
-        setError("Your pathway changes were saved, but the map could not refresh. Reload the map to see them.");
-    } finally {
-      endSaving();
-    }
+      setError("Your pathway changes were saved, but the map could not refresh. Reload the map to see them.");
+    });
     return "updated";
   };
 

@@ -139,10 +139,38 @@ export function PathwayToolPanel({
           {selectedPathPointIndex !== null && pathPoints[selectedPathPointIndex] && (
             <section aria-label="Selected Path Point" className="my-3 rounded-xl border border-[#dbe0e2] p-3">
               <label className="block text-xs font-semibold text-[#3f4941]">Latitude
-                <input aria-label="Path Point latitude" type="number" step="any" value={pathPoints[selectedPathPointIndex][0]} onChange={(event) => { setPathPoints((current) => current.map((point, index) => index === selectedPathPointIndex ? [Number(event.target.value), point[1]] : point)); setPathDraftDirty(true); }} className="mt-1 w-full rounded-lg border border-[#dbe0e2] px-2 py-1.5 text-xs" />
+                <input
+                  aria-label="Path Point latitude"
+                  type="number"
+                  step="any"
+                  value={pathPoints[selectedPathPointIndex][0]}
+                  onChange={(event) => {
+                    const raw = event.target.value;
+                    if (!raw.trim()) return;
+                    const parsed = Number(raw);
+                    if (!Number.isFinite(parsed)) return;
+                    setPathPoints((current) => current.map((point, index) => index === selectedPathPointIndex ? [parsed, point[1]] : point));
+                    setPathDraftDirty(true);
+                  }}
+                  className="mt-1 w-full rounded-lg border border-[#dbe0e2] px-2 py-1.5 text-xs"
+                />
               </label>
               <label className="mt-2 block text-xs font-semibold text-[#3f4941]">Longitude
-                <input aria-label="Path Point longitude" type="number" step="any" value={pathPoints[selectedPathPointIndex][1]} onChange={(event) => { setPathPoints((current) => current.map((point, index) => index === selectedPathPointIndex ? [point[0], Number(event.target.value)] : point)); setPathDraftDirty(true); }} className="mt-1 w-full rounded-lg border border-[#dbe0e2] px-2 py-1.5 text-xs" />
+                <input
+                  aria-label="Path Point longitude"
+                  type="number"
+                  step="any"
+                  value={pathPoints[selectedPathPointIndex][1]}
+                  onChange={(event) => {
+                    const raw = event.target.value;
+                    if (!raw.trim()) return;
+                    const parsed = Number(raw);
+                    if (!Number.isFinite(parsed)) return;
+                    setPathPoints((current) => current.map((point, index) => index === selectedPathPointIndex ? [point[0], parsed] : point));
+                    setPathDraftDirty(true);
+                  }}
+                  className="mt-1 w-full rounded-lg border border-[#dbe0e2] px-2 py-1.5 text-xs"
+                />
               </label>
             </section>
           )}

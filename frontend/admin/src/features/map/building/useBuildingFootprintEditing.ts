@@ -1,6 +1,6 @@
 import { usePermissions } from "../../auth/usePermissions";
 import { isPlaceClassification } from "../../../lib/locationPolicy";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { services } from "../../../services/api";
 import type { Building, Location, PlaceClassification } from "../../../types";
 import { geometryOnCampus, type MapPoint } from "../campusBoundary";
@@ -104,7 +104,10 @@ export function useBuildingFootprintEditing({
   };
   const [editingBuildingId, setEditingBuildingId] = useState<string | null>(null);
   const canModify = can(editingBuildingId ? "edit" : "add");
-  const polygonInvalid = polygonSelfIntersects(points) || !polygonIsNonDegenerate(points);
+  const polygonInvalid = useMemo(
+    () => polygonSelfIntersects(points) || !polygonIsNonDegenerate(points),
+    [points],
+  );
 
   const currentBuildings = useMemo(() => {
     const validMerged = sessionBuildings.filter((building) => building.points.length >= 3);
@@ -150,25 +153,26 @@ export function useBuildingFootprintEditing({
     setError("");
   }, [campusBoundary, drawing, points, canModify]);
 
+  const closePolygonRef = useRef(closePolygon);
+  closePolygonRef.current = closePolygon;
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Enter") closePolygon();
+      if (event.key === "Enter") closePolygonRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [closePolygon]);
+  }, []);
 
   const updatePolygonVertex = (index: number, point: [number, number]) => {
     if (!canModify) return;
-    setPoints((current) => {
-      const next = current.map((candidate, candidateIndex) => candidateIndex === index ? point : candidate);
-      if (!geometryOnCampus(next, campusBoundary)) {
-        setError("The building footprint must stay inside the ISU Echague campus boundary.");
-        return current;
-      }
-      setError("");
-      return next;
-    });
+    const next = points.map((candidate, candidateIndex) => candidateIndex === index ? point : candidate);
+    if (!geometryOnCampus(next, campusBoundary)) {
+      setError("The building footprint must stay inside the ISU Echague campus boundary.");
+      return;
+    }
+    setError("");
+    setPoints(next);
   };
 
   const insertPolygonVertex = (index: number) => {
@@ -238,8 +242,10 @@ export function useBuildingFootprintEditing({
         endSaving();
         return;
       }
-      overlay.refreshBuilding(result.building);
-      void refreshMapData();
+      overlay.putBuilding(result.building);
+      void refreshMapData().catch((cause) => {
+        reportError(cause);
+      });
       clearDraft();
       onFinished({ kind: "reshaped", buildingId: editingBuildingId });
       endSaving();
@@ -293,13 +299,11 @@ export function useBuildingFootprintEditing({
     setError("");
     setBuildingDetailsModalOpen(false);
     completeBuildingWorkflow(result);
-    try {
-      await refreshMapData();
-    } catch (cause) {
+    endSaving();
+    void refreshMapData().catch((cause) => {
       reportError(cause);
       setError("The building was saved, but the map could not refresh. Reload the map to see it.");
-    }
-    endSaving();
+    });
   };
 
   const initializeFootprintEdit = (

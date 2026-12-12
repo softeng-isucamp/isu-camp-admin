@@ -1,3 +1,5 @@
+import { memo, useCallback, useMemo, useRef } from "react";
+import type L from "leaflet";
 import type { Building, Location, RouteNode } from "../../types";
 import { BuildingDraftLayer, BuildingFootprintLayer } from "./building/BuildingMapLayers";
 import type { useBuildingFootprintEditing } from "./building/useBuildingFootprintEditing";
@@ -52,12 +54,49 @@ interface MapLayersProps {
 }
 
 /** The editable map layers drawn inside the map container. */
-export function MapLayers({ view, visible, current, editors, move, actions }: MapLayersProps) {
+export const MapLayers = memo(function MapLayers({ view, visible, current, editors, move, actions }: MapLayersProps) {
   const { mode, selected, isOverviewZoom, campusBoundary } = view;
   const { pathway, buildingEditor, pointTool, indoor } = editors;
-  const selectedLocation = selected?.type === "location"
-    ? { id: selected.id, type: selected.locationType }
-    : null;
+  const polylineRegistryRef = useRef<Map<string, L.Polyline>>(new Map());
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
+
+  const selectedLocationId = selected?.type === "location" ? selected.id : null;
+  const selectedLocationType = selected?.type === "location" ? selected.locationType : null;
+  const selectedLocation = useMemo(
+    () => (selectedLocationId && selectedLocationType ? { id: selectedLocationId, type: selectedLocationType } : null),
+    [selectedLocationId, selectedLocationType],
+  );
+
+  const handleSelectBuilding = useCallback(
+    (buildingId: string, anchor: MapPoint) => actionsRef.current.onSelectCanvasObject({ type: "building", id: buildingId }, anchor),
+    [],
+  );
+  const handleSelectPathway = useCallback(
+    (pathwayId: string, anchor: MapPoint) => actionsRef.current.onSelectCanvasObject({ type: "pathway", id: pathwayId }, anchor),
+    [],
+  );
+  const handleSelectLocation = useCallback(
+    (location: Location, anchor: MapPoint) => actionsRef.current.onSelectCanvasObject({ type: "location", id: location.id, locationType: location.type }, anchor),
+    [],
+  );
+  const handleSelectIndoorLocation = useCallback(
+    (location: Location) => actionsRef.current.onSelectIndoorLocation(location),
+    [],
+  );
+  const handleClickNode = useCallback(
+    (node: RouteNode) => actionsRef.current.onClickNode(node),
+    [],
+  );
+  const handleSelect = useCallback(
+    (next: MapSelection | null) => actionsRef.current.onSelect(next),
+    [],
+  );
+  const handleError = useCallback(
+    (message: string) => actionsRef.current.onError(message),
+    [],
+  );
+
   return (
     <>
       <BuildingFootprintLayer
@@ -67,7 +106,7 @@ export function MapLayers({ view, visible, current, editors, move, actions }: Ma
         editingBuildingId={buildingEditor.editingBuildingId}
         campusBoundary={campusBoundary}
         isOverviewZoom={isOverviewZoom}
-        onSelectBuilding={(buildingId, anchor) => actions.onSelectCanvasObject({ type: "building", id: buildingId }, anchor)}
+        onSelectBuilding={handleSelectBuilding}
       />
 
       <PathwaysLayer
@@ -78,7 +117,8 @@ export function MapLayers({ view, visible, current, editors, move, actions }: Ma
         selectedPathId={selected?.type === "pathway" ? selected.id : null}
         campusBoundary={campusBoundary}
         isOverviewZoom={isOverviewZoom}
-        onSelectPathway={(pathwayId, anchor) => actions.onSelectCanvasObject({ type: "pathway", id: pathwayId }, anchor)}
+        onSelectPathway={handleSelectPathway}
+        polylineRegistryRef={polylineRegistryRef}
       />
 
       <LocationMapLayer
@@ -86,7 +126,7 @@ export function MapLayers({ view, visible, current, editors, move, actions }: Ma
         selectedLocation={selectedLocation}
         campusBoundary={campusBoundary}
         isOverviewZoom={isOverviewZoom}
-        onSelectLocation={(location, anchor) => actions.onSelectCanvasObject({ type: "location", id: location.id, locationType: location.type }, anchor)}
+        onSelectLocation={handleSelectLocation}
       />
 
       <IndoorLocationMapLayers
@@ -95,7 +135,7 @@ export function MapLayers({ view, visible, current, editors, move, actions }: Ma
         contentLocations={current.contentLocations}
         buildings={current.buildings}
         selectedLocation={selectedLocation}
-        onSelectLocation={actions.onSelectIndoorLocation}
+        onSelectLocation={handleSelectIndoorLocation}
       />
 
       <RouteNodeMarkersLayer
@@ -105,7 +145,7 @@ export function MapLayers({ view, visible, current, editors, move, actions }: Ma
         selectedNodeId={selected?.type === "node" ? selected.id : null}
         campusBoundary={campusBoundary}
         isOverviewZoom={isOverviewZoom}
-        onClickNode={actions.onClickNode}
+        onClickNode={handleClickNode}
       />
 
       <PathwayDraftLayer
@@ -114,8 +154,9 @@ export function MapLayers({ view, visible, current, editors, move, actions }: Ma
         mode={mode}
         campusBoundary={campusBoundary}
         isOverviewZoom={isOverviewZoom}
-        onSelect={actions.onSelect}
-        onError={actions.onError}
+        onSelect={handleSelect}
+        onError={handleError}
+        polylineRegistryRef={polylineRegistryRef}
       />
 
       <BuildingDraftLayer
@@ -123,7 +164,7 @@ export function MapLayers({ view, visible, current, editors, move, actions }: Ma
         mode={mode}
         campusBoundary={campusBoundary}
         isOverviewZoom={isOverviewZoom}
-        onError={actions.onError}
+        onError={handleError}
       />
 
       {!isOverviewZoom && mode === "move" && pointTool.moveOrigin && pointTool.position && (
@@ -146,8 +187,8 @@ export function MapLayers({ view, visible, current, editors, move, actions }: Ma
         mode={mode}
         campusBoundary={campusBoundary}
         isOverviewZoom={isOverviewZoom}
-        onError={actions.onError}
+        onError={handleError}
       />
     </>
   );
-}
+});

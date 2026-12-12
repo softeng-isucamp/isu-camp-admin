@@ -162,14 +162,10 @@ export function useRouteNodePointTool({ workflow, overlay, saving, context, refr
           return null;
         }
         overlay.putNode(result.node);
-        try {
-          await refreshMapData();
-        } catch (cause) {
+        void refreshMapData().catch((cause) => {
           reportError(cause);
           onError(REFRESH_FAILED);
-          saving.endSaving();
-          return null;
-        }
+        });
       }
       completedId = movingId;
     }
@@ -203,18 +199,14 @@ export function useRouteNodePointTool({ workflow, overlay, saving, context, refr
       return null;
     }
     const confirmedNode = result.node;
-    try {
-      overlay.putNode(confirmedNode);
-      await refreshMapData();
-      setPlacingNodeName("");
-      return { node: confirmedNode, draft };
-    } catch (cause) {
+    overlay.putNode(confirmedNode);
+    setPlacingNodeName("");
+    saving.endSaving();
+    void refreshMapData().catch((cause) => {
       reportError(cause);
       onError(REFRESH_FAILED);
-      return null;
-    } finally {
-      saving.endSaving();
-    }
+    });
+    return { node: confirmedNode, draft };
   };
 
   /** The nested records persisted with a point-tool draft. */
