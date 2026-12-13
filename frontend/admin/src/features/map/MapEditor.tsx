@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useState } from "react";
 import { MapContainer } from "react-leaflet";
 import L from "leaflet";
 import { useQueryClient } from "@tanstack/react-query";
@@ -123,6 +123,19 @@ export function MapEditor() {
   const refreshMapOnly = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: ["map"] });
   }, [queryClient]);
+  /**
+   * After a footprint reshape the server changed only that Building's geometry: write it into the
+   * cached map data and mark the map and directory stale for their next mount, instead of
+   * refetching them all while the administrator is still on the map.
+   */
+  const patchCachedBuilding = useCallback((building: Building) => {
+    queryClient.setQueryData<{ buildings: Building[] }>(["map"], (current) => current && {
+      ...current,
+      buildings: current.buildings.map((item) => (item.id === building.id ? building : item)),
+    });
+    void queryClient.invalidateQueries({ queryKey: ["map"], refetchType: "none" });
+    void queryClient.invalidateQueries({ queryKey: ["locations"], refetchType: "none" });
+  }, [queryClient]);
 
   const completeToolDraft = (toolType: Exclude<ToolType, "select">) => {
     const completionHandlers: Record<Exclude<ToolType, "select">, () => void> = {
@@ -184,7 +197,10 @@ export function MapEditor() {
       if (outcome.kind !== "cancelled") setSelected({ type: "building", id: outcome.buildingId });
       if (outcome.kind === "placed") pointTool.setPlacingAssociatedBuildingId(outcome.buildingId);
       if (outcome.kind === "placed") feedback.reportSuccess("Building was added successfully.");
-      if (outcome.kind === "reshaped") feedback.reportSuccess("Building footprint was updated successfully.");
+      if (outcome.kind === "reshaped") {
+        patchCachedBuilding(outcome.building);
+        feedback.reportSuccess("Building footprint was updated successfully.");
+      }
       completeToolDraft("polygon");
     },
   });
@@ -237,9 +253,12 @@ export function MapEditor() {
     return [[bounds.south, bounds.west], [bounds.north, bounds.east]] as [[number, number], [number, number]];
   }, [campusBoundary]);
 
+  // Leaving a tool brings back every hidden pin, node and pathway at once. Deferring the layers'
+  // view of the mode lets the save confirmation paint first and the background follow a frame later.
+  const layerMode = useDeferredValue(mode);
   const visible = useVisibleMapObjects(
     { buildings: currentBuildings, locations: currentLocations, nodes: currentNodes, pathways: currentPathways },
-    mode,
+    layerMode,
     selected,
     currentMapBounds,
   );
@@ -718,7 +737,7 @@ export function MapEditor() {
             />
 
             <MapLayers
-              view={{ mode, selected, isOverviewZoom, campusBoundary }}
+              view={{ mode, layerMode, selected, isOverviewZoom, campusBoundary, mapBounds: currentMapBounds }}
               visible={visible}
               current={{
                 buildings: currentBuildings,
