@@ -10,6 +10,7 @@ interface UseRouteNodeFrameOptions {
   context: RouteNodeValidationContext;
   onNodeSaved: (node: RouteNode) => void;
   refreshMapData: () => Promise<void>;
+  onNodePersisted?: (node: RouteNode) => void;
   onError: (message: string) => void;
 }
 
@@ -28,6 +29,7 @@ export function useRouteNodeFrame(selectedNode: RouteNode | undefined, {
   context,
   onNodeSaved,
   refreshMapData,
+  onNodePersisted,
   onError,
 }: UseRouteNodeFrameOptions) {
   const [draft, setDraft] = useState<RouteNode | null>(null);
@@ -75,10 +77,14 @@ export function useRouteNodeFrame(selectedNode: RouteNode | undefined, {
     load(persisted);
     onError("");
     saving.endSaving();
-    void refreshMapData().catch((cause) => {
-      reportError(cause);
-      onError(REFRESH_FAILED);
-    });
+    if (onNodePersisted) {
+      onNodePersisted(persisted);
+    } else {
+      void refreshMapData().catch((cause) => {
+        reportError(cause);
+        onError(REFRESH_FAILED);
+      });
+    }
   };
 
   const cancel = () => {

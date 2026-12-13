@@ -2732,6 +2732,13 @@ td small {
   padding: 14px 16px;
   backdrop-filter: blur(12px);
 }
+
+body.map-actively-dragging .inspector-card-hud,
+body.map-actively-dragging .map-glass-panel,
+body.map-actively-dragging .point-move-hud {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 .point-move-hud.outside-boundary {
   border-color: #f0a09a;
   box-shadow: 0 0 0 5px rgba(197, 48, 48, 0.12), 0 16px 40px rgba(22, 48, 36, 0.22);
