@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { Spinner } from "../../../components/UI";
 import { PointCoordinateInputs } from "../PointMoveLayer";
 import type { EditorMode } from "../types";
@@ -25,6 +26,7 @@ export function RouteNodeMovePanel({
   onCancel: handleCancelMove,
   onSave: handleSavePosition,
 }: RouteNodeMovePanelProps) {
+  const dragging = useSyncExternalStore(pointTool.subscribeDragging, pointTool.getDragging);
   if (mode !== "move" || !pointTool.position) return null;
   return (
     <section
@@ -53,7 +55,7 @@ export function RouteNodeMovePanel({
         </div>
       )}
       <div className="point-move-hud-footer">
-        <span>{pointTool.dragging ? "Dragging · release to preview" : "Arrow keys 0.5m · Shift + Arrow 5.0m · Enter save · Esc cancel"}</span>
+        <span>{dragging ? "Dragging · release to preview" : "Arrow keys 0.5m · Shift + Arrow 5.0m · Enter save · Esc cancel"}</span>
         <div>
           <button type="button" onClick={handleCancelMove}>Cancel</button>
           <button type="button" className="primary" disabled={movingOutsideBoundary || savingAction === "position"} onClick={handleSavePosition}>{savingAction === "position" && <Spinner size={12} />}{savingAction === "position" ? "Saving Position…" : "Save Position"}</button>

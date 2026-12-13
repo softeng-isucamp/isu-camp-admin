@@ -56,8 +56,14 @@ export function InspectorCardHUD({ object, onClose }: InspectorCardHUDProps) {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
   const provenanceId = useId();
+  const objectKeyRef = useRef(`${object.kind}:${object.id}`);
 
   useEffect(() => {
+    // A fresh card already starts closed and at the top; resetting it on mount would force a
+    // layout right after the map redraws.
+    const objectKey = `${object.kind}:${object.id}`;
+    if (objectKeyRef.current === objectKey) return;
+    objectKeyRef.current = objectKey;
     setMenuOpen(false);
     setProvenanceOpen(false);
     // A newly selected object opens at its title; edits to the same object keep the scroll position.

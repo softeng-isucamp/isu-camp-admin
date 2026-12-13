@@ -1,5 +1,5 @@
 import { usePermissions } from "../../auth/usePermissions";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { RouteNode } from "../../../types";
 import { pointOnCampus, type MapPoint } from "../campusBoundary";
 import { distanceInMeters } from "../pointInteractions";
@@ -22,6 +22,7 @@ interface UseRouteNodePointToolOptions {
   saving: SavingAction;
   context: PointToolContext;
   refreshMapData: () => Promise<void>;
+  onNodePersisted?: (node: RouteNode) => void;
   onError: (message: string) => void;
   /** The caller's editor mode and selection, persisted with the draft. */
   editorContext: { mode: EditorMode; selected: unknown };
@@ -36,7 +37,7 @@ const isPlacingNodeType = (value: unknown): value is PlacingNodeType =>
  * Owns the provisional position and the placement/move draft state; the caller
  * owns editor mode and selection, and reacts to the saves' results.
  */
-export function useRouteNodePointTool({ workflow, overlay, saving, context, refreshMapData, onError, editorContext }: UseRouteNodePointToolOptions) {
+export function useRouteNodePointTool({ workflow, overlay, saving, context, refreshMapData, onNodePersisted, onError, editorContext }: UseRouteNodePointToolOptions) {
   const { can } = usePermissions();
   const [position, setPosition] = useState<MapPoint | null>(null);
   const [draftDirty, setDraftDirty] = useState(false);
@@ -44,7 +45,20 @@ export function useRouteNodePointTool({ workflow, overlay, saving, context, refr
   const [movingId, setMovingId] = useState<string | null>(null);
   const [moveOrigin, setMoveOrigin] = useState<MapPoint | null>(null);
   const [lastValidMovePosition, setLastValidMovePosition] = useState<MapPoint | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const draggingRef = useRef(false);
+  const draggingListenersRef = useRef<Set<() => void>>(new Set());
+  const setDragging = useCallback((next: boolean) => {
+    if (draggingRef.current === next) return;
+    draggingRef.current = next;
+    draggingListenersRef.current.forEach((listener) => listener());
+  }, []);
+  const subscribeDragging = useCallback((listener: () => void) => {
+    draggingListenersRef.current.add(listener);
+    return () => {
+      draggingListenersRef.current.delete(listener);
+    };
+  }, []);
+  const getDragging = useCallback(() => draggingRef.current, []);
   const [dropRejected, setDropRejected] = useState(false);
   const [placingNodeType, setPlacingNodeType] = useState<PlacingNodeType>("Entrance");
   const [placingNodeName, setPlacingNodeName] = useState("");
@@ -162,13 +176,13 @@ export function useRouteNodePointTool({ workflow, overlay, saving, context, refr
           return null;
         }
         overlay.putNode(result.node);
-        try {
-          await refreshMapData();
-        } catch (cause) {
-          reportError(cause);
-          onError(REFRESH_FAILED);
-          saving.endSaving();
-          return null;
+        if (onNodePersisted) {
+          onNodePersisted(result.node);
+        } else {
+          void refreshMapData().catch((cause) => {
+            reportError(cause);
+            onError(REFRESH_FAILED);
+          });
         }
       }
       completedId = movingId;
@@ -203,18 +217,18 @@ export function useRouteNodePointTool({ workflow, overlay, saving, context, refr
       return null;
     }
     const confirmedNode = result.node;
-    try {
-      overlay.putNode(confirmedNode);
-      await refreshMapData();
-      setPlacingNodeName("");
-      return { node: confirmedNode, draft };
-    } catch (cause) {
-      reportError(cause);
-      onError(REFRESH_FAILED);
-      return null;
-    } finally {
-      saving.endSaving();
+    overlay.putNode(confirmedNode);
+    setPlacingNodeName("");
+    saving.endSaving();
+    if (onNodePersisted) {
+      onNodePersisted(confirmedNode);
+    } else {
+      void refreshMapData().catch((cause) => {
+        reportError(cause);
+        onError(REFRESH_FAILED);
+      });
     }
+    return { node: confirmedNode, draft };
   };
 
   /** The nested records persisted with a point-tool draft. */
@@ -263,7 +277,9 @@ export function useRouteNodePointTool({ workflow, overlay, saving, context, refr
     snapped,
     movingId,
     moveOrigin,
-    dragging,
+    get dragging() { return draggingRef.current; },
+    subscribeDragging,
+    getDragging,
     dropRejected,
     moveDistanceMeters,
     movingOutsideBoundary,

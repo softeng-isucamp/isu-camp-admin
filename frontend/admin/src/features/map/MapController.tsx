@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useMap, useMapEvents } from "react-leaflet";
 import type L from "leaflet";
 
@@ -20,13 +20,15 @@ export function MapController({
   flyTargetZoom = 19,
 }: MapControllerProps) {
   const map = useMap();
+  const onMapClickRef = useRef(onMapClick);
+  onMapClickRef.current = onMapClick;
   const onViewportChangeRef = useRef(onViewportChange);
   onViewportChangeRef.current = onViewportChange;
   const initialFitDoneRef = useRef(false);
 
-  useMapEvents({
-    click: (e) => {
-      onMapClick([e.latlng.lat, e.latlng.lng]);
+  const mapEvents = useMemo(() => ({
+    click: (e: L.LeafletMouseEvent) => {
+      onMapClickRef.current([e.latlng.lat, e.latlng.lng]);
     },
     moveend: () => {
       if (typeof map.getBounds === "function" && typeof map.getZoom === "function") {
@@ -38,7 +40,9 @@ export function MapController({
         onViewportChangeRef.current?.(map.getBounds(), map.getZoom());
       }
     },
-  });
+  }), [map]);
+
+  useMapEvents(mapEvents);
 
   useEffect(() => {
     if (typeof map.getBounds === "function" && typeof map.getZoom === "function") {

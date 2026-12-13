@@ -6,7 +6,6 @@ import { isPositionedLocation } from "../indoorLocation/indoorLocations";
 import { polygonFeatureAnchor } from "../mapEditing";
 import type { PathwayCrossing } from "../pathway/pathwayTopology";
 import { buildingIdentifier } from "../building/buildingIdentifier";
-import { selectedBuildingViewFor } from "../building/selectedBuilding";
 import { locationSelection, type MapSelection } from "../selection/useMapSelection";
 import type { EditorMode } from "../types";
 
@@ -74,8 +73,18 @@ export function deriveMapIssues(
   fixCrossing: (crossing: PathwayCrossing) => void,
 ): MapIssue[] {
   const issues: MapIssue[] = [];
+  const pathwayById = new Map<string, Pathway>();
+  for (const item of pathways) pathwayById.set(item.id, item);
+  const nodeById = new Map<string, RouteNode>();
+  const activeEntrancePlaceIds = new Set<string>();
+  for (const node of nodes) {
+    nodeById.set(node.id, node);
+    if (node.nodeType === "Entrance" && node.status !== "Inactive" && node.associatedPlaceId) {
+      activeEntrancePlaceIds.add(node.associatedPlaceId);
+    }
+  }
   const pathwayName = (id: string) => {
-    const found = pathways.find((item) => item.id === id);
+    const found = pathwayById.get(id);
     return found?.name || found?.id || id;
   };
 
@@ -97,10 +106,23 @@ export function deriveMapIssues(
     });
   });
 
+  const placeById = new Map<string, Location>();
+  const placeByName = new Map<string, Location>();
+  for (const loc of locations) {
+    if (loc.type === "Place") {
+      if (!placeById.has(loc.id)) placeById.set(loc.id, loc);
+      if (!placeByName.has(loc.name)) placeByName.set(loc.name, loc);
+    }
+  }
+  const hasActiveEntrance = (building: Building) => {
+    if (activeEntrancePlaceIds.has(building.id)) return true;
+    const place = placeById.get(building.id) ?? placeByName.get(building.name);
+    return place ? activeEntrancePlaceIds.has(place.id) : false;
+  };
+
   buildings
     .filter((building) => building.status !== "Inactive" && building.points.length >= 3)
-    .filter((building) => !(selectedBuildingViewFor(building, locations, nodes)?.entrances ?? [])
-      .some((node) => node.status !== "Inactive"))
+    .filter((building) => !hasActiveEntrance(building))
     .forEach((building) => {
       issues.push({
         id: `no-entrance:${building.id}`,
@@ -125,8 +147,8 @@ export function deriveMapIssues(
     .forEach((item) => addOutside(`node:${item.id}`, item.name, "Route Node",
       [item.lat, item.lng], { type: "node", id: item.id }));
   pathways.forEach((item) => {
-    const source = nodes.find((node) => node.id === item.sourceNodeId);
-    const destination = nodes.find((node) => node.id === item.destinationNodeId);
+    const source = nodeById.get(item.sourceNodeId);
+    const destination = nodeById.get(item.destinationNodeId);
     const coordinates: MapPoint[] = [
       ...(source ? [[source.lat, source.lng] as MapPoint] : []),
       ...item.pathPoints,

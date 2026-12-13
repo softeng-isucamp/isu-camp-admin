@@ -1,6 +1,6 @@
 import { usePermissions } from "../../auth/usePermissions";
 import { draftPermission } from "./draftPermissions";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AdminPermissionAction, Pathway } from "../../../types";
 import type { useBuildingFootprintEditing } from "../building/useBuildingFootprintEditing";
 import type { usePathwayEditing } from "../pathway/usePathwayEditing";
@@ -62,9 +62,26 @@ export function useToolSession({
   const [, setRevision] = useState(0);
   const [pendingToolRequest, setPendingToolRequest] = useState<PendingToolRequest | null>(null);
 
+  const uiSummarySignature = () => {
+    const state = manager.getState();
+    const active = state.activeDraft;
+    return [
+      active ? `${active.id}:${active.toolType}:${active.label}:${active.isSuspended ? 1 : 0}` : "none",
+      state.suspendedDrafts.map((draft) => draft.id).join(","),
+      state.pastOperations.length,
+      state.isDirty ? 1 : 0,
+      state.uncommittedCount,
+    ].join("|");
+  };
+  const lastSummaryRef = useRef<string>(uiSummarySignature());
+
   useEffect(
     () => manager.subscribe(() => {
-      setRevision((revision) => revision + 1);
+      const nextSummary = uiSummarySignature();
+      if (nextSummary !== lastSummaryRef.current) {
+        lastSummaryRef.current = nextSummary;
+        setRevision((revision) => revision + 1);
+      }
     }),
     [manager],
   );
@@ -78,12 +95,41 @@ export function useToolSession({
       if (recoveredDraft) restoreDraft(recoveredDraft);
     }
 
-    const saveRecovery = () => journal.save(key, {
-      schemaVersion: 1,
-      snapshot: manager.exportSnapshot(),
-    });
-    saveRecovery();
-    return manager.subscribe(saveRecovery);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let dirty = false;
+    const writeNow = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      dirty = false;
+      journal.save(key, {
+        schemaVersion: 1,
+        snapshot: manager.exportSnapshot(),
+      });
+    };
+    const scheduleSave = () => {
+      dirty = true;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(writeNow, 300);
+    };
+    const flushIfDirty = () => {
+      if (dirty) writeNow();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") flushIfDirty();
+    };
+
+    writeNow();
+    const unsubscribe = manager.subscribe(scheduleSave);
+    window.addEventListener("pagehide", flushIfDirty);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("pagehide", flushIfDirty);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      flushIfDirty();
+    };
   }, [journal, key, manager]);
 
   const draftSnapshot = useMemo<Omit<ActiveToolDraft, "id" | "isSuspended"> | null>(() => {
