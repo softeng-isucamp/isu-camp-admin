@@ -9,6 +9,27 @@ import { polygonFeatureAnchor, polygonIsNonDegenerate, polygonSelfIntersects, tr
 import { MAP_DANGER } from "../mapColors";
 import type { useBuildingFootprintEditing } from "./useBuildingFootprintEditing";
 
+const PIN_BOUNDS_MARGIN = 0.002;
+
+/** Whether a footprint's bounding box reaches the viewport (with the same margin as other culled layers). */
+const footprintNearBounds = (building: Building, bounds: L.LatLngBounds | null) => {
+  if (!bounds || typeof bounds.getSouth !== "function" || building.points.length === 0) return true;
+  let south = Infinity;
+  let north = -Infinity;
+  let west = Infinity;
+  let east = -Infinity;
+  for (const [lat, lng] of building.points) {
+    if (lat < south) south = lat;
+    if (lat > north) north = lat;
+    if (lng < west) west = lng;
+    if (lng > east) east = lng;
+  }
+  return north >= bounds.getSouth() - PIN_BOUNDS_MARGIN
+    && south <= bounds.getNorth() + PIN_BOUNDS_MARGIN
+    && east >= bounds.getWest() - PIN_BOUNDS_MARGIN
+    && west <= bounds.getEast() + PIN_BOUNDS_MARGIN;
+};
+
 interface BuildingFootprintItemProps {
   building: Building;
   isSelected: boolean;
@@ -91,6 +112,8 @@ interface BuildingFootprintLayerProps {
   editingBuildingId: string | null;
   campusBoundary: MapPoint[];
   isOverviewZoom: boolean;
+  /** Pins are mounted only for footprints near the viewport; null means no culling. */
+  mapBounds?: L.LatLngBounds | null;
   onSelectBuilding: (buildingId: string, anchor: MapPoint) => void;
 }
 
@@ -102,6 +125,7 @@ export const BuildingFootprintLayer = memo(function BuildingFootprintLayer({
   editingBuildingId,
   campusBoundary,
   isOverviewZoom,
+  mapBounds = null,
   onSelectBuilding,
 }: BuildingFootprintLayerProps) {
   const onSelectRef = useRef(onSelectBuilding);
@@ -115,7 +139,10 @@ export const BuildingFootprintLayer = memo(function BuildingFootprintLayer({
     <>
       {filteredBuildings.map((building) => {
         const isSelected = selectedBuildingId === building.id;
-        const showPin = mode === "select" && editingBuildingId === null && (!isOverviewZoom || isSelected);
+        const showPin = mode === "select"
+          && editingBuildingId === null
+          && (!isOverviewZoom || isSelected)
+          && (isSelected || footprintNearBounds(building, mapBounds));
         return (
           <BuildingFootprintItem
             key={`building:${building.id}`}

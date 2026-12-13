@@ -35,7 +35,7 @@ export interface BuildingEditingContext {
 /** How the polygon tool finished: the caller returns to selection accordingly. */
 export type BuildingEditingOutcome =
   | { kind: "cancelled" }
-  | { kind: "reshaped"; buildingId: string }
+  | { kind: "reshaped"; buildingId: string; building: Building }
   | { kind: "placed"; buildingId: string };
 
 interface UseBuildingFootprintEditingOptions {
@@ -242,12 +242,11 @@ export function useBuildingFootprintEditing({
         endSaving();
         return;
       }
+      // The overlay already holds the saved geometry; the caller patches the cached map data
+      // instead of refetching every map and directory query.
       overlay.putBuilding(result.building);
-      void refreshMapData().catch((cause) => {
-        reportError(cause);
-      });
       clearDraft();
-      onFinished({ kind: "reshaped", buildingId: editingBuildingId });
+      onFinished({ kind: "reshaped", buildingId: editingBuildingId, building: result.building });
       endSaving();
     } else {
       if (!canSaveBuilding) return;

@@ -20,9 +20,12 @@ import type { EditorMode } from "./types";
 interface MapLayersProps {
   view: {
     mode: EditorMode;
+    /** The mode the background layers draw for; may trail `mode` by a render (see MapEditor). */
+    layerMode?: EditorMode;
     selected: MapSelection | null;
     isOverviewZoom: boolean;
     campusBoundary: MapPoint[];
+    mapBounds?: L.LatLngBounds | null;
   };
   visible: ReturnType<typeof useVisibleMapObjects>;
   current: {
@@ -55,7 +58,7 @@ interface MapLayersProps {
 
 /** The editable map layers drawn inside the map container. */
 export const MapLayers = memo(function MapLayers({ view, visible, current, editors, move, actions }: MapLayersProps) {
-  const { mode, selected, isOverviewZoom, campusBoundary } = view;
+  const { mode, layerMode = mode, selected, isOverviewZoom, campusBoundary, mapBounds = null } = view;
   const { pathway, buildingEditor, pointTool, indoor } = editors;
   const polylineRegistryRef = useRef<Map<string, L.Polyline>>(new Map());
   const actionsRef = useRef(actions);
@@ -102,10 +105,11 @@ export const MapLayers = memo(function MapLayers({ view, visible, current, edito
       <BuildingFootprintLayer
         buildings={visible.buildings}
         selectedBuildingId={selected?.type === "building" ? selected.id : null}
-        mode={mode}
+        mode={layerMode}
         editingBuildingId={buildingEditor.editingBuildingId}
         campusBoundary={campusBoundary}
         isOverviewZoom={isOverviewZoom}
+        mapBounds={mapBounds}
         onSelectBuilding={handleSelectBuilding}
       />
 

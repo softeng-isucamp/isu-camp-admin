@@ -167,6 +167,40 @@ describe("Map Editor preview", () => {
     })));
   });
 
+  it("writes a reshaped footprint into the cached map instead of refetching the map and directory", async () => {
+    const original: [number, number][] = [[16.720, 121.689], [16.721, 121.689], [16.721, 121.690]];
+    vi.mocked(services.map.buildings).mockResolvedValue([
+      { id: "building-eng", name: "Engineering Hall", code: "ENG", points: original },
+    ]);
+    services.map.save = vi.fn(async () => undefined);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <MapEditor />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "building polygon" }));
+    reshapeFromMenu();
+    const buildingFetches = vi.mocked(services.map.buildings).mock.calls.length;
+    const directoryFetches = vi.mocked(services.locations.list).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Update Building Footprint" }));
+
+    expect(await screen.findByText("Building footprint was updated successfully.")).toBeInTheDocument();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["map"], refetchType: "none" });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["locations"], refetchType: "none" });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ["map"] });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ["locations"] });
+    const cached = queryClient.getQueryData<{ buildings: { id: string; points: [number, number][] }[] }>(["map"]);
+    expect(cached?.buildings.find((building) => building.id === "building-eng")?.points).toEqual(original);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(vi.mocked(services.map.buildings).mock.calls.length).toBe(buildingFetches);
+    expect(vi.mocked(services.locations.list).mock.calls.length).toBe(directoryFetches);
+  });
+
   it("uses Escape to cancel an incomplete drawing without retaining discarded geometry", async () => {
     renderEditor();
 
@@ -379,9 +413,10 @@ describe("Map Editor preview", () => {
 
     expect(await screen.findByRole("complementary", { name: "Science Annex object details" })).toBeInTheDocument();
 
-    expect(Array.from(document.querySelectorAll('[data-testid="saved-map-marker"]')).some((marker) =>
+    // Background pins return a render after the tool closes (the layers' mode is deferred).
+    await waitFor(() => expect(Array.from(document.querySelectorAll('[data-testid="saved-map-marker"]')).some((marker) =>
       marker.getAttribute("data-position")?.startsWith("16.720666"),
-    )).toBe(true);
+    )).toBe(true));
   });
 
   it("closes a Building Footprint from V1 without showing a separate closure overlay", async () => {
