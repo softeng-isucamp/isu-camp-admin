@@ -117,7 +117,7 @@ export const MapLayers = memo(function MapLayers({ view, visible, current, edito
         pathway={pathway}
         pathways={visible.pathways}
         nodes={current.nodes}
-        mode={mode}
+        mode={layerMode}
         selectedPathId={selected?.type === "pathway" ? selected.id : null}
         campusBoundary={campusBoundary}
         isOverviewZoom={isOverviewZoom}
@@ -144,7 +144,7 @@ export const MapLayers = memo(function MapLayers({ view, visible, current, edito
 
       <RouteNodeMarkersLayer
         nodes={visible.nodes}
-        mode={mode}
+        mode={layerMode}
         movingId={pointTool.movingId}
         selectedNodeId={selected?.type === "node" ? selected.id : null}
         campusBoundary={campusBoundary}

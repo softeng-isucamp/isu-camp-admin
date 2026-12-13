@@ -136,6 +136,34 @@ export function MapEditor() {
     void queryClient.invalidateQueries({ queryKey: ["map"], refetchType: "none" });
     void queryClient.invalidateQueries({ queryKey: ["locations"], refetchType: "none" });
   }, [queryClient]);
+  const patchCachedNode = useCallback((node: RouteNode) => {
+    queryClient.setQueryData<{ nodes: RouteNode[] }>(["map"], (current) => {
+      if (!current) return current;
+      const exists = current.nodes.some((item) => item.id === node.id);
+      return {
+        ...current,
+        nodes: exists
+          ? current.nodes.map((item) => (item.id === node.id ? node : item))
+          : [...current.nodes, node],
+      };
+    });
+    void queryClient.invalidateQueries({ queryKey: ["map"], refetchType: "none" });
+  }, [queryClient]);
+  const patchCachedPathways = useCallback((puts: Pathway[], replacing: readonly string[] = []) => {
+    queryClient.setQueryData<{ pathways: Pathway[] }>(["map"], (current) => {
+      if (!current) return current;
+      const putIds = new Set(puts.map((item) => item.id));
+      const replaceIds = new Set(replacing);
+      return {
+        ...current,
+        pathways: [
+          ...current.pathways.filter((item) => !replaceIds.has(item.id) && !putIds.has(item.id)),
+          ...puts,
+        ],
+      };
+    });
+    void queryClient.invalidateQueries({ queryKey: ["map"], refetchType: "none" });
+  }, [queryClient]);
 
   const completeToolDraft = (toolType: Exclude<ToolType, "select">) => {
     const completionHandlers: Record<Exclude<ToolType, "select">, () => void> = {
@@ -169,6 +197,8 @@ export function MapEditor() {
     network: { directoryPathways, directoryNodes, nodes: currentNodes, campusBoundary },
     selectedPathId: selected?.type === "pathway" ? selected.id : null,
     refreshMapData: refreshMapOnly,
+    onPathwaysPersisted: patchCachedPathways,
+    onNodePersisted: patchCachedNode,
     onError: setError,
   });
   const {
@@ -217,6 +247,7 @@ export function MapEditor() {
     saving,
     context: { buildings: currentBuildings, locations: currentLocations, nodes: currentNodes, campusBoundary },
     refreshMapData: refreshMapOnly,
+    onNodePersisted: patchCachedNode,
     onError: setError,
     editorContext: { mode, selected },
   });
@@ -238,7 +269,7 @@ export function MapEditor() {
   });
   const pointSnapTargets = usePointSnapTargets(
     { buildings: currentBuildings, nodes: currentNodes, pathways: currentPathways },
-    { mode, movingId: pointTool.movingId },
+    { mode, movingId: pointTool.movingId, mapBounds: currentMapBounds },
   );
 
   const displaysOsmOverlays = useMemo(
@@ -286,6 +317,7 @@ export function MapEditor() {
     context: { buildings: currentBuildings, locations: currentLocations, campusBoundary },
     onNodeSaved: overlay.putNode,
     refreshMapData: refreshMapOnly,
+    onNodePersisted: patchCachedNode,
     onError: setError,
   });
   const { moveDistanceMeters, movingOutsideBoundary } = pointTool;

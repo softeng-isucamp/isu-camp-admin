@@ -231,6 +231,9 @@ export const PathwayDraftLayer = memo(function PathwayDraftLayer({
   useEffect(() => {
     livePointsRef.current = pathPoints;
   }, [pathPoints]);
+  useEffect(() => () => {
+    document.body.classList.remove("map-actively-dragging");
+  }, []);
 
   const endpoints = useMemo(() => {
     if (!activePathway) return null;
@@ -291,6 +294,10 @@ export const PathwayDraftLayer = memo(function PathwayDraftLayer({
                 setSelectedPathPointIndex(index);
                 setSelected({ type: "path_point", id: `${editingPathId ?? "pathway"}:point:${index}` });
               },
+              dragstart: () => {
+                if (!pathway.canModify) return;
+                document.body.classList.add("map-actively-dragging");
+              },
               drag: (event) => {
                 if (!pathway.canModify) return;
                 const marker = event.target as L.Marker;
@@ -305,6 +312,7 @@ export const PathwayDraftLayer = memo(function PathwayDraftLayer({
                 }
               },
               dragend: (event) => {
+                document.body.classList.remove("map-actively-dragging");
                 if (!pathway.canModify) return;
                 const marker = event.target as L.Marker;
                 const next = marker.getLatLng();

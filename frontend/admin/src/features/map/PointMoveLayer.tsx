@@ -61,6 +61,9 @@ export const PointMoveLayer = memo(function PointMoveLayer({
       marker?.off?.("add", applyOutsideBoundary);
     };
   }, [outsideBoundary]);
+  useEffect(() => () => {
+    document.body.classList.remove("map-actively-dragging");
+  }, []);
 
   const projectPoint = ([lat, lng]: MapPoint) => {
     const projected = map.latLngToContainerPoint(L.latLng(lat, lng));
@@ -109,6 +112,7 @@ export const PointMoveLayer = memo(function PointMoveLayer({
         draggable
         eventHandlers={{
           dragstart: () => {
+            document.body.classList.add("map-actively-dragging");
             projectedTargetsRef.current = preprojectSnapTargets(snapTargets, projectPoint);
             onDraggingChange(true);
           },
@@ -135,6 +139,7 @@ export const PointMoveLayer = memo(function PointMoveLayer({
             }
           },
           dragend: (event) => {
+            document.body.classList.remove("map-actively-dragging");
             const resolved = resolvePosition(event);
             projectedTargetsRef.current = null;
             if (pointOnCampus(resolved.point, campusBoundary)) {

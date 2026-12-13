@@ -32,6 +32,8 @@ interface UsePathwayEditingOptions {
   network: PathwayNetwork;
   selectedPathId: string | null;
   refreshMapData: () => Promise<void>;
+  onPathwaysPersisted?: (puts: Pathway[], replacing?: readonly string[]) => void;
+  onNodePersisted?: (node: RouteNode) => void;
   onError: (message: string) => void;
 }
 
@@ -48,6 +50,8 @@ export function usePathwayEditing({
   network,
   selectedPathId,
   refreshMapData,
+  onPathwaysPersisted,
+  onNodePersisted,
   onError,
 }: UsePathwayEditingOptions) {
   const { can } = usePermissions();
@@ -293,10 +297,14 @@ export function usePathwayEditing({
       const src = directoryNodes.find((n) => n.id === target.sourceNodeId);
       const dst = directoryNodes.find((n) => n.id === target.destinationNodeId);
       overlay.ensureNodes([src, dst].filter((node): node is RouteNode => Boolean(node)));
-      void refreshMapData().catch((cause) => {
-        reportError(cause);
-        setError("Your pathway changes were saved, but the map could not refresh. Reload the map to see them.");
-      });
+      if (onPathwaysPersisted) {
+        onPathwaysPersisted([persistedPath], [editingPathId, target.id]);
+      } else {
+        void refreshMapData().catch((cause) => {
+          reportError(cause);
+          setError("Your pathway changes were saved, but the map could not refresh. Reload the map to see them.");
+        });
+      }
     }
     endSaving();
     return true;
@@ -433,9 +441,15 @@ export function usePathwayEditing({
       setPathDraftDirty(false);
       onConverted(result.node.id);
       setError("");
-      void refreshMapData().catch((cause) => {
-        reportError(cause);
-      });
+      if (onPathwaysPersisted) {
+        const puts = original ? [{ ...original, status: "Closed" as const }, ...result.pathways] : result.pathways;
+        onPathwaysPersisted(puts);
+        if (!conversionDraft.existingNodeId) onNodePersisted?.(result.node);
+      } else {
+        void refreshMapData().catch((cause) => {
+          reportError(cause);
+        });
+      }
     } catch (cause) {
       setError(errorMessage(cause, "The path point couldn't be converted to a route node. Reload the map to check, then try again.", { mutation: true }));
     } finally {
@@ -479,10 +493,14 @@ export function usePathwayEditing({
     setPathDraftDirty(false);
     setError("");
     endSaving();
-    void refreshMapData().catch((cause) => {
-      reportError(cause);
-      setError("Your pathway changes were saved, but the map could not refresh. Reload the map to see them.");
-    });
+    if (onPathwaysPersisted) {
+      onPathwaysPersisted([persisted]);
+    } else {
+      void refreshMapData().catch((cause) => {
+        reportError(cause);
+        setError("Your pathway changes were saved, but the map could not refresh. Reload the map to see them.");
+      });
+    }
     return "updated";
   };
 

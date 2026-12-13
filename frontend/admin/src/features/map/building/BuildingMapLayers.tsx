@@ -9,7 +9,33 @@ import { polygonFeatureAnchor, polygonIsNonDegenerate, polygonSelfIntersects, tr
 import { MAP_DANGER } from "../mapColors";
 import type { useBuildingFootprintEditing } from "./useBuildingFootprintEditing";
 
-const PIN_BOUNDS_MARGIN = 0.002;
+const PIN_BOUNDS_MARGIN = 0.0006;
+
+const segmentsProperlyIntersect = (a: MapPoint, b: MapPoint, c: MapPoint, d: MapPoint) => {
+  const cross = (o: MapPoint, p: MapPoint, q: MapPoint) =>
+    (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+  const d1 = cross(a, b, c);
+  const d2 = cross(a, b, d);
+  const d3 = cross(c, d, a);
+  const d4 = cross(c, d, b);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+};
+
+/** O(n) self-intersection check for the two edges incident to a single moved vertex. */
+const movedVertexSelfIntersects = (points: readonly MapPoint[], vertexIndex: number) => {
+  const n = points.length;
+  if (n < 4) return false;
+  const incidentEdges = [(vertexIndex - 1 + n) % n, vertexIndex];
+  for (const edgeIdx of incidentEdges) {
+    const a1 = points[edgeIdx];
+    const a2 = points[(edgeIdx + 1) % n];
+    for (let other = 0; other < n; other += 1) {
+      if (other === edgeIdx || other === (edgeIdx + 1) % n || (other + 1) % n === edgeIdx) continue;
+      if (segmentsProperlyIntersect(a1, a2, points[other], points[(other + 1) % n])) return true;
+    }
+  }
+  return false;
+};
 
 /** Whether a footprint's bounding box reaches the viewport (with the same margin as other culled layers). */
 const footprintNearBounds = (building: Building, bounds: L.LatLngBounds | null) => {
@@ -178,10 +204,15 @@ export const BuildingDraftLayer = memo(function BuildingDraftLayer({ editor, mod
   const livePointsRef = useRef<[number, number][]>(points);
   const moveStartPointsRef = useRef<[number, number][] | null>(null);
   const moveStartAnchorRef = useRef<MapPoint | null>(null);
+  const lastInvalidRef = useRef<boolean>(polygonInvalid);
+  lastInvalidRef.current = polygonInvalid;
 
   useEffect(() => {
     livePointsRef.current = points;
   }, [points]);
+  useEffect(() => () => {
+    document.body.classList.remove("map-actively-dragging");
+  }, []);
 
   const anchor = useMemo(
     () => (points.length >= 3 ? polygonFeatureAnchor(points) : null),
@@ -195,13 +226,18 @@ export const BuildingDraftLayer = memo(function BuildingDraftLayer({ editor, mod
     weight: 2,
   }), [polygonInvalid]);
 
-  const syncImperativePolygon = (nextPoints: [number, number][]) => {
+  const syncImperativePolygon = (nextPoints: [number, number][], movedVertexIndex?: number) => {
     const poly = draftPolygonRef.current;
     if (!poly || typeof poly.setLatLngs !== "function") return false;
     poly.setLatLngs(nextPoints);
     if (typeof poly.setStyle === "function") {
-      const invalid = polygonSelfIntersects(nextPoints) || !polygonIsNonDegenerate(nextPoints);
-      poly.setStyle({ color: invalid ? MAP_DANGER : "#005931" });
+      const invalid = (movedVertexIndex !== undefined
+        ? movedVertexSelfIntersects(nextPoints, movedVertexIndex)
+        : polygonSelfIntersects(nextPoints)) || !polygonIsNonDegenerate(nextPoints);
+      if (invalid !== lastInvalidRef.current) {
+        lastInvalidRef.current = invalid;
+        poly.setStyle({ color: invalid ? MAP_DANGER : "#005931" });
+      }
     }
     if (nextPoints.length >= 3) {
       const nextAnchor = polygonFeatureAnchor(nextPoints);
@@ -254,19 +290,23 @@ export const BuildingDraftLayer = memo(function BuildingDraftLayer({ editor, mod
             icon={createVertexIcon(i)}
             draggable={polygonInteraction === "reshape"}
             eventHandlers={{
+              dragstart: () => {
+                document.body.classList.add("map-actively-dragging");
+              },
               drag: (event) => {
                 const next = (event.target as L.Marker).getLatLng();
                 const nextPoint: [number, number] = [next.lat, next.lng];
                 const nextPoints = livePointsRef.current.slice();
                 nextPoints[i] = nextPoint;
                 livePointsRef.current = nextPoints;
-                if (syncImperativePolygon(nextPoints)) {
+                if (syncImperativePolygon(nextPoints, i)) {
                   syncAdjacentSplits(nextPoints, i);
                 } else {
                   updatePolygonVertex(i, nextPoint);
                 }
               },
               dragend: (event) => {
+                document.body.classList.remove("map-actively-dragging");
                 const marker = event.target as L.Marker;
                 const next = marker.getLatLng();
                 const nextPoint: [number, number] = [next.lat, next.lng];
@@ -276,7 +316,7 @@ export const BuildingDraftLayer = memo(function BuildingDraftLayer({ editor, mod
                 } else {
                   livePointsRef.current = points;
                   marker.setLatLng?.(points[i]);
-                  syncImperativePolygon(points);
+                  syncImperativePolygon(points, i);
                   syncAdjacentSplits(points, i);
                   setError("The building footprint must stay inside the ISU Echague campus boundary.");
                 }
@@ -308,6 +348,7 @@ export const BuildingDraftLayer = memo(function BuildingDraftLayer({ editor, mod
           draggable
           eventHandlers={{
             dragstart: () => {
+              document.body.classList.add("map-actively-dragging");
               moveStartPointsRef.current = points;
               moveStartAnchorRef.current = anchor;
             },
@@ -327,6 +368,7 @@ export const BuildingDraftLayer = memo(function BuildingDraftLayer({ editor, mod
               }
             },
             dragend: (event) => {
+              document.body.classList.remove("map-actively-dragging");
               const marker = event.target as L.Marker;
               const next = marker.getLatLng();
               const basePoints = moveStartPointsRef.current ?? points;
