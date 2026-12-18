@@ -1,7 +1,7 @@
-import { Suspense, useEffect } from 'react'
+import { Component, Suspense, useEffect, type ReactNode } from 'react'
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { Shell } from './components/Shell'
-import { Card, LoadingState } from './components/UI'
+import { Button, Card, LoadingState } from './components/UI'
 import logo from './assets/figma/brand/kumpas-logo.webp'
 import { AuthProvider, useAuth } from './features/auth/AuthContext'
 import { PRIVACY_PATH, adminUrlFor, isLandingHost } from './features/landing/links'
@@ -19,14 +19,62 @@ import {
   PrivacyRoute,
   ProfileRoute,
   UsersRoute,
+  preloadRouteChunk,
 } from './routes/routeLoaders'
 
+class RouteErrorBoundary extends Component<{ resetKey: string; children: ReactNode }, { hasError: boolean }> {
+  state = { hasError: false }
+  static getDerivedStateFromError() { return { hasError: true } }
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false })
+    }
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="page" style={{ display: 'grid', placeItems: 'center', minHeight: '45vh' }}>
+          <Card className="not-found" role="alert">
+            <h1>This page couldn&apos;t be loaded</h1>
+            <p>A newer version of the portal may be available, or the network connection was interrupted.</p>
+            <div className="not-found-actions">
+              <Button type="button" onClick={() => window.location.reload()}>Reload page</Button>
+            </div>
+          </Card>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
 function RestoringSession() { return <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh' }}><LoadingState size={26}>Restoring your session…</LoadingState></div> }
+function PageLoading() { return <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh' }}><LoadingState size={24}>Loading…</LoadingState></div> }
 function RouteLoading() { return <div className="page" style={{ display: 'grid', placeItems: 'center', minHeight: '40vh' }}><LoadingState size={22}>Loading…</LoadingState></div> }
 /** Every admin page: signed out, the visitor goes to sign-in with the page remembered, so sign-in can bring them back to it. */
-function Guard() { const { session, loading } = useAuth(); const location = useLocation(); if (loading) return <RestoringSession />; return session ? <Shell><Suspense fallback={<RouteLoading />}><Outlet /></Suspense></Shell> : <Navigate to="/login" replace state={{ from: returnPointOf(location) }} /> }
+function Guard() {
+  const { session, loading } = useAuth()
+  const location = useLocation()
+  useEffect(() => {
+    preloadRouteChunk(location.pathname === '/' ? '/dashboard' : location.pathname)
+  }, [location.pathname])
+  if (loading) return <RestoringSession />
+  return session
+    ? <Shell><RouteErrorBoundary resetKey={location.pathname}><Suspense fallback={<RouteLoading />}><Outlet /></Suspense></RouteErrorBoundary></Shell>
+    : <Navigate to="/login" replace state={{ from: returnPointOf(location) }} />
+}
 /** Sign-in and password recovery: a signed-in administrator is sent on to the page they asked for, or the Dashboard. */
-function GuestOnly() { const { session, loading } = useAuth(); const location = useLocation(); if (loading) return <RestoringSession />; return session ? <Navigate to={landingAfterSignIn(location.state)} replace /> : <Suspense fallback={<RestoringSession />}><Outlet /></Suspense> }
+function GuestOnly() {
+  const { session, loading } = useAuth()
+  const location = useLocation()
+  useEffect(() => {
+    preloadRouteChunk(location.pathname)
+  }, [location.pathname])
+  if (loading) return <RestoringSession />
+  return session
+    ? <Navigate to={landingAfterSignIn(location.state)} replace />
+    : <RouteErrorBoundary resetKey={location.pathname}><Suspense fallback={<PageLoading />}><Outlet /></Suspense></RouteErrorBoundary>
+}
 /** Unknown address. Signed in, it sits inside the sidebar layout; signed out, the only way forward is the login page. */
 export function MissingRoute() {
   const { session, loading } = useAuth()

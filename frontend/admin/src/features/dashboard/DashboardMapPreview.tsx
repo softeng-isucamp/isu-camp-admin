@@ -5,7 +5,6 @@ import { Spinner } from "../../components/UI";
 import { campusCenter } from "../../lib/campusCenter";
 import { services } from "../../services/api";
 import type { Building, Pathway, RouteNode } from "../../types";
-import "leaflet/dist/leaflet.css";
 
 type DashboardMapData = {
   buildings: Building[];

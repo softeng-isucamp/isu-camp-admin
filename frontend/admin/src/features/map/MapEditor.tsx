@@ -58,7 +58,6 @@ import { useLocationDetailsSave } from "./location/useLocationDetailsSave";
 import { activeToolForMode, enterToolMode, restoreToolMode } from "./session/toolModeTransitions";
 import { useDeleteConfirmation } from "./session/useDeleteConfirmation";
 import { useEscapeShortcut, usePointMoveKeys } from "./session/useMapKeyboard";
-import "leaflet/dist/leaflet.css";
 
 const MAP_EDITOR_PROJECT_ID = "proj-echague";
 
@@ -114,29 +113,42 @@ export function MapEditor() {
   const [currentMapZoom, setCurrentMapZoom] = useState(18);
   const isOverviewZoom = currentMapZoom < 18;
 
+  const invalidateDerivedViews = useCallback((refetchType: "active" | "none") => {
+    void queryClient.invalidateQueries({ queryKey: ["dashboard"], refetchType });
+    void queryClient.invalidateQueries({ queryKey: ["dashboard-map-preview"], refetchType });
+    void queryClient.invalidateQueries({ queryKey: ["dashboard-analytics"], refetchType });
+    void queryClient.invalidateQueries({ queryKey: ["decision-analytics"], refetchType });
+    void queryClient.invalidateQueries({ queryKey: ["logs"], refetchType });
+  }, [queryClient]);
+
   const refreshMapData = useCallback(async () => {
+    invalidateDerivedViews("none");
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["map"] }),
       queryClient.invalidateQueries({ queryKey: ["locations"] }),
     ]);
-  }, [queryClient]);
+  }, [queryClient, invalidateDerivedViews]);
   const refreshMapOnly = useCallback(async () => {
+    invalidateDerivedViews("none");
     await queryClient.invalidateQueries({ queryKey: ["map"] });
-  }, [queryClient]);
+  }, [queryClient, invalidateDerivedViews]);
   /**
    * After a footprint reshape the server changed only that Building's geometry: write it into the
    * cached map data and mark the map and directory stale for their next mount, instead of
    * refetching them all while the administrator is still on the map.
    */
   const patchCachedBuilding = useCallback((building: Building) => {
+    void queryClient.cancelQueries({ queryKey: ["map"] });
     queryClient.setQueryData<{ buildings: Building[] }>(["map"], (current) => current && {
       ...current,
       buildings: current.buildings.map((item) => (item.id === building.id ? building : item)),
     });
     void queryClient.invalidateQueries({ queryKey: ["map"], refetchType: "none" });
     void queryClient.invalidateQueries({ queryKey: ["locations"], refetchType: "none" });
-  }, [queryClient]);
+    invalidateDerivedViews("none");
+  }, [queryClient, invalidateDerivedViews]);
   const patchCachedNode = useCallback((node: RouteNode) => {
+    void queryClient.cancelQueries({ queryKey: ["map"] });
     queryClient.setQueryData<{ nodes: RouteNode[] }>(["map"], (current) => {
       if (!current) return current;
       const exists = current.nodes.some((item) => item.id === node.id);
@@ -148,8 +160,10 @@ export function MapEditor() {
       };
     });
     void queryClient.invalidateQueries({ queryKey: ["map"], refetchType: "none" });
-  }, [queryClient]);
+    invalidateDerivedViews("none");
+  }, [queryClient, invalidateDerivedViews]);
   const patchCachedPathways = useCallback((puts: Pathway[], replacing: readonly string[] = []) => {
+    void queryClient.cancelQueries({ queryKey: ["map"] });
     queryClient.setQueryData<{ pathways: Pathway[] }>(["map"], (current) => {
       if (!current) return current;
       const putIds = new Set(puts.map((item) => item.id));
@@ -163,7 +177,8 @@ export function MapEditor() {
       };
     });
     void queryClient.invalidateQueries({ queryKey: ["map"], refetchType: "none" });
-  }, [queryClient]);
+    invalidateDerivedViews("none");
+  }, [queryClient, invalidateDerivedViews]);
 
   const completeToolDraft = (toolType: Exclude<ToolType, "select">) => {
     const completionHandlers: Record<Exclude<ToolType, "select">, () => void> = {

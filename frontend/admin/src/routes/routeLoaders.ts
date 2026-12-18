@@ -2,6 +2,7 @@ import { lazy } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { services } from "../services/api";
 import { fetchLocationDirectory, LOCATION_DIRECTORY_QUERY_KEY } from "../services/locationDirectory";
+import { fetchMapData } from "../features/map/session/useMapData";
 
 const loaders = {
   "/dashboard": () => import("../features/dashboard/Dashboard").then((m) => ({ default: m.Dashboard })),
@@ -76,15 +77,7 @@ export function prefetchRoute(pathname: string, queryClient: QueryClient): void 
     case "/map-editor":
       void queryClient.prefetchQuery({
         queryKey: ["map"],
-        queryFn: async () => {
-          const [buildings, locations, nodes, pathways] = await Promise.all([
-            services.map.buildings(),
-            services.map.locations(),
-            services.map.nodes(),
-            services.map.pathways(),
-          ]);
-          return { buildings, locations, nodes, pathways };
-        },
+        queryFn: () => fetchMapData(queryClient),
       });
       void queryClient.prefetchQuery({
         queryKey: LOCATION_DIRECTORY_QUERY_KEY,

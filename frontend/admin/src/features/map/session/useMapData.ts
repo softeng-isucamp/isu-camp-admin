@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
-import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { services } from "../../../services/api";
 import { errorMessage } from "../../../services/errors";
 import { fetchLocationDirectory, LOCATION_DIRECTORY_QUERY_KEY } from "../../../services/locationDirectory";
@@ -10,6 +10,25 @@ import { deriveMapLoad, mapLoadProgressFor, type MapLoadState, type QueryLoadSta
 const EMPTY_LOCATIONS: Location[] = [];
 const EMPTY_NODES: RouteNode[] = [];
 const EMPTY_PATHWAYS: Pathway[] = [];
+
+export async function fetchMapData(queryClient: QueryClient) {
+  const loadProgress = mapLoadProgressFor(queryClient);
+  loadProgress.update({ mapStagesDone: 0 });
+  let stagesDone = 0;
+  const trackStage = <T,>(request: Promise<T>): Promise<T> =>
+    request.then((result) => {
+      stagesDone += 1;
+      loadProgress.update({ mapStagesDone: stagesDone });
+      return result;
+    });
+  const [buildings, locations, nodes, pathways] = await Promise.all([
+    trackStage(services.map.buildings()),
+    trackStage(services.map.locations()),
+    trackStage(services.map.nodes()),
+    trackStage(services.map.pathways()),
+  ]);
+  return { buildings, locations, nodes, pathways };
+}
 
 const queryLoadState = (query: UseQueryResult<unknown>): QueryLoadState => ({
   hasData: query.data !== undefined,
@@ -31,23 +50,7 @@ export function useMapData() {
   const loadProgress = mapLoadProgressFor(queryClient);
   const mapQuery = useQuery({
     queryKey: ["map"],
-    queryFn: async () => {
-      loadProgress.update({ mapStagesDone: 0 });
-      let stagesDone = 0;
-      const trackStage = <T,>(request: Promise<T>): Promise<T> =>
-        request.then((result) => {
-          stagesDone += 1;
-          loadProgress.update({ mapStagesDone: stagesDone });
-          return result;
-        });
-      const [buildings, locations, nodes, pathways] = await Promise.all([
-        trackStage(services.map.buildings()),
-        trackStage(services.map.locations()),
-        trackStage(services.map.nodes()),
-        trackStage(services.map.pathways()),
-      ]);
-      return { buildings, locations, nodes, pathways };
-    },
+    queryFn: () => fetchMapData(queryClient),
   });
   const directoryQuery = useQuery({
     queryKey: LOCATION_DIRECTORY_QUERY_KEY,

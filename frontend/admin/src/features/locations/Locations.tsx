@@ -386,6 +386,11 @@ export function Locations() {
     () => new Map(buildingOptions.map((item) => [item.id, item])),
     [buildingOptions],
   );
+  const directoryIndexByKey = useMemo(() => {
+    const index = new Map<string, number>();
+    allLocations.forEach((loc, idx) => index.set(locationIdentityKey(loc), idx));
+    return index;
+  }, [allLocations]);
   const childrenByParentId = useMemo(() => {
     const grouped = new Map<string, Location[]>();
     for (const loc of allLocations) {
@@ -600,11 +605,18 @@ export function Locations() {
             seenRoomKeys.add(key);
             childRooms.push(loc);
           }
-          for (const loc of directByFloorName.get(flr.name) ?? []) {
+          const directFloorRooms = directByFloorName.get(flr.name) ?? [];
+          for (const loc of directFloorRooms) {
             const key = locationIdentityKey(loc);
             if (seenRoomKeys.has(key)) continue;
             seenRoomKeys.add(key);
             childRooms.push(loc);
+          }
+          if (floorChildren.length > 0 && directFloorRooms.length > 0) {
+            childRooms.sort((a, b) =>
+              (directoryIndexByKey.get(locationIdentityKey(a)) ?? 0) -
+              (directoryIndexByKey.get(locationIdentityKey(b)) ?? 0),
+            );
           }
           family.push({
             item: flr,
@@ -647,7 +659,7 @@ export function Locations() {
     }
 
     return result;
-  }, [items, hierarchyItems, hierarchyFilterKeys, matchingKeys, buildingOptions, childrenByParentId, viewMode, toggledNodes, expandByDefault, type, status, query]);
+  }, [items, hierarchyItems, hierarchyFilterKeys, matchingKeys, buildingOptions, childrenByParentId, directoryIndexByKey, viewMode, toggledNodes, expandByDefault, type, status, query]);
 
   const hierarchyTotal = hierarchyFamilies.length;
   const hierarchyDisplayCount = useMemo(
@@ -694,9 +706,15 @@ export function Locations() {
   };
 
   const refresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["locations"] });
-    await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-    await queryClient.invalidateQueries({ queryKey: ["logs"] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["locations"] }),
+      queryClient.invalidateQueries({ queryKey: ["map"] }),
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+      queryClient.invalidateQueries({ queryKey: ["dashboard-map-preview"] }),
+      queryClient.invalidateQueries({ queryKey: ["dashboard-analytics"] }),
+      queryClient.invalidateQueries({ queryKey: ["decision-analytics"] }),
+      queryClient.invalidateQueries({ queryKey: ["logs"] }),
+    ]);
   };
 
   const save = async (options: { refreshAfterSave?: boolean } = {}): Promise<Location | null> => {

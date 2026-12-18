@@ -310,7 +310,9 @@ export const BuildingDraftLayer = memo(function BuildingDraftLayer({ editor, mod
                 const marker = event.target as L.Marker;
                 const next = marker.getLatLng();
                 const nextPoint: [number, number] = [next.lat, next.lng];
-                if (pointOnCampus(nextPoint, campusBoundary)) {
+                const candidatePoints = points.slice();
+                candidatePoints[i] = nextPoint;
+                if (geometryOnCampus(candidatePoints, campusBoundary)) {
                   updatePolygonVertex(i, nextPoint);
                   setError("");
                 } else {

@@ -46,6 +46,20 @@ export const PointMoveLayer = memo(function PointMoveLayer({
   const lastOutsideRef = useRef(outsideBoundary);
   lastOutsideRef.current = outsideBoundary;
 
+  const badgeText = `Δ ${distanceMeters.toFixed(1)}m${snapped ? " (Snapped)" : ""}`;
+  const setBadgeText = (text: string) => {
+    const el = badgeRef.current;
+    if (!el) return;
+    // Mutate the existing TextNode's nodeValue instead of replacing children with
+    // textContent so React's fiber reference to the text node stays valid.
+    const first = el.firstChild;
+    if (first && first.nodeType === Node.TEXT_NODE) {
+      first.nodeValue = text;
+    } else {
+      el.textContent = text;
+    }
+  };
+
   const setOutsideClass = (isOutside: boolean) => {
     const element = movingMarkerRef.current?.getElement?.();
     element?.classList.toggle("outside-boundary", isOutside);
@@ -61,6 +75,9 @@ export const PointMoveLayer = memo(function PointMoveLayer({
       marker?.off?.("add", applyOutsideBoundary);
     };
   }, [outsideBoundary]);
+  useEffect(() => {
+    setBadgeText(badgeText);
+  }, [badgeText]);
   useEffect(() => () => {
     document.body.classList.remove("map-actively-dragging");
   }, []);
@@ -101,7 +118,7 @@ export const PointMoveLayer = memo(function PointMoveLayer({
       >
         <Tooltip permanent direction="center" className="point-move-tether-badge">
           <span ref={badgeRef} data-testid="point-move-tether-badge">
-            Δ {distanceMeters.toFixed(1)}m {snapped && "(Snapped)"}
+            {badgeText}
           </span>
         </Tooltip>
       </Polyline>
@@ -132,7 +149,7 @@ export const PointMoveLayer = memo(function PointMoveLayer({
               }
               if (badgeRef.current) {
                 const dist = distanceInMeters(origin, resolved.point);
-                badgeRef.current.textContent = `Δ ${dist.toFixed(1)}m${resolved.snapped ? " (Snapped)" : ""}`;
+                setBadgeText(`Δ ${dist.toFixed(1)}m${resolved.snapped ? " (Snapped)" : ""}`);
               }
             } else {
               onPositionChange(resolved.point, resolved.snapped);
@@ -147,6 +164,10 @@ export const PointMoveLayer = memo(function PointMoveLayer({
             } else {
               tetherRef.current?.setLatLngs?.([origin, position]);
               movingMarkerRef.current?.setLatLng?.(position);
+              lastOutsideRef.current = outsideBoundary;
+              tetherRef.current?.setStyle?.({ color: outsideBoundary ? MAP_DANGER : "#005931" });
+              setOutsideClass(outsideBoundary);
+              setBadgeText(badgeText);
               onDropRejected();
             }
             onDraggingChange(false);
