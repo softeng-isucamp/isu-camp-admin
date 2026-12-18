@@ -21,9 +21,26 @@ export async function fetchMapData(queryClient: QueryClient) {
       loadProgress.update({ mapStagesDone: stagesDone });
       return result;
     });
+  // In real HTTP mode, `services.map.locations()` fetches the exact same paginated
+  // `/api/locations` directory as `LOCATION_DIRECTORY_QUERY_KEY`. Sharing that query
+  // deduplicates cold-load fetches (half the requests) and reuses warm cache when
+  // navigating from Locations -> Map Editor (zero extra `/api/locations` requests).
+  const isRealHttpMode = import.meta.env.VITE_TEST_LOCAL_ADAPTER !== "true";
+  const locationsPromise = isRealHttpMode
+    ? queryClient.fetchQuery({
+        queryKey: LOCATION_DIRECTORY_QUERY_KEY,
+        staleTime: 30_000,
+        queryFn: () => {
+          loadProgress.update({ directoryDetail: undefined });
+          return fetchLocationDirectory((fetched, pages) => {
+            loadProgress.update({ directoryDetail: `${fetched} of ${pages} pages` });
+          });
+        },
+      })
+    : services.map.locations();
   const [buildings, locations, nodes, pathways] = await Promise.all([
     trackStage(services.map.buildings()),
-    trackStage(services.map.locations()),
+    trackStage(locationsPromise),
     trackStage(services.map.nodes()),
     trackStage(services.map.pathways()),
   ]);
