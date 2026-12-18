@@ -10,7 +10,7 @@ import { Button, Card } from "../../components/UI";
 import { PasswordField } from "../../components/PasswordField";
 import { RateLimitError } from "../../services/api";
 import { loginSchema } from "../../services/schemas";
-import kumpasLogo from "../../assets/figma/brand/kumpas-logo.png";
+import kumpasLogo from "../../assets/figma/brand/kumpas-logo.webp";
 import userIcon from "../../assets/figma/login/login-icon-4.svg";
 import lockIcon from "../../assets/figma/login/login-icon-1.svg";
 import arrowIcon from "../../assets/figma/login/login-icon-5.svg";

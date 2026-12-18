@@ -62,6 +62,76 @@ const closestPointOnSegment = (
   };
 };
 
+export type ProjectedSnapTarget =
+  | { kind: "building_perimeter"; start: ScreenPoint; end: ScreenPoint; minX: number; maxX: number; minY: number; maxY: number }
+  | { kind: "pathway_vertex"; point: MapPoint; screen: ScreenPoint };
+
+export function preprojectSnapTargets(
+  targets: PointSnapTarget[],
+  project: (point: MapPoint) => ScreenPoint,
+): ProjectedSnapTarget[] {
+  return targets.map((target) => {
+    if (target.kind === "pathway_vertex") {
+      return { kind: "pathway_vertex", point: target.point, screen: project(target.point) };
+    }
+    const start = project(target.start);
+    const end = project(target.end);
+    return {
+      kind: "building_perimeter",
+      start,
+      end,
+      minX: Math.min(start.x, end.x),
+      maxX: Math.max(start.x, end.x),
+      minY: Math.min(start.y, end.y),
+      maxY: Math.max(start.y, end.y),
+    };
+  });
+}
+
+export function findPreprojectedPointSnap(
+  candidate: MapPoint,
+  targets: ProjectedSnapTarget[],
+  project: (point: MapPoint) => ScreenPoint,
+  unproject: (point: ScreenPoint) => MapPoint,
+  radiusPixels = 18,
+): PointSnap | null {
+  const candidateScreenPoint = project(candidate);
+  const cx = candidateScreenPoint.x;
+  const cy = candidateScreenPoint.y;
+  let nearest: PointSnap | null = null;
+  for (let i = 0; i < targets.length; i += 1) {
+    const target = targets[i];
+    if (target.kind === "pathway_vertex") {
+      const dx = cx - target.screen.x;
+      const dy = cy - target.screen.y;
+      if (Math.abs(dx) > radiusPixels || Math.abs(dy) > radiusPixels) continue;
+      const distancePixels = Math.hypot(dx, dy);
+      if (distancePixels <= radiusPixels && (!nearest || distancePixels < nearest.distancePixels)) {
+        nearest = { point: target.point, kind: "pathway_vertex", distancePixels };
+      }
+    } else {
+      if (
+        cx < target.minX - radiusPixels
+        || cx > target.maxX + radiusPixels
+        || cy < target.minY - radiusPixels
+        || cy > target.maxY + radiusPixels
+      ) {
+        continue;
+      }
+      const snappedScreenPoint = closestPointOnSegment(candidateScreenPoint, target.start, target.end);
+      const distancePixels = screenDistance(candidateScreenPoint, snappedScreenPoint);
+      if (distancePixels <= radiusPixels && (!nearest || distancePixels < nearest.distancePixels)) {
+        nearest = {
+          point: unproject(snappedScreenPoint),
+          kind: "building_perimeter",
+          distancePixels,
+        };
+      }
+    }
+  }
+  return nearest;
+}
+
 export function findPointSnap(
   candidate: MapPoint,
   targets: PointSnapTarget[],
