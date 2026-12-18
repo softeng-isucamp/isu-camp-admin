@@ -22,9 +22,29 @@ import {
   preloadRouteChunk,
 } from './routes/routeLoaders'
 
+const CHUNK_RELOAD_KEY = 'kumpas_chunk_reload_at'
+const isChunkLoadError = (error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  return /dynamically imported module|importing a module script failed|failed to fetch|loading chunk/i.test(message)
+}
+
 class RouteErrorBoundary extends Component<{ resetKey: string; children: ReactNode }, { hasError: boolean }> {
   state = { hasError: false }
   static getDerivedStateFromError() { return { hasError: true } }
+  componentDidCatch(error: Error) {
+    // Only auto-reload once for an actively navigated lazy route whose chunk hash went stale after a deploy.
+    // Speculative hover/focus preloads catch their own errors and never reach this boundary.
+    if (!isChunkLoadError(error)) return
+    try {
+      const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? 0)
+      if (Date.now() - last > 30_000) {
+        sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
+        window.location.reload()
+      }
+    } catch {
+      // Fall back to the manual reload UI below.
+    }
+  }
   componentDidUpdate(prevProps: { resetKey: string }) {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
       this.setState({ hasError: false })
