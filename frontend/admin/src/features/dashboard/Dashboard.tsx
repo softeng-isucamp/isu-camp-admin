@@ -104,7 +104,19 @@ export function Dashboard() {
                   </div>
                   <Link to="/map-editor" onMouseEnter={() => prefetchRoute("/map-editor", queryClient)} onFocus={() => prefetchRoute("/map-editor", queryClient)}>Expand View ↗</Link>
                 </div>
-                <Suspense fallback={<div className="map-preview dashboard-map-preview"><div className="dashboard-map-state" role="status"><Spinner size={18} /> Loading campus map…</div></div>}>
+                <Suspense
+                  fallback={
+                    <div className="map-preview dashboard-map-preview">
+                      <div className="dashboard-map-state" role="status"><Spinner size={18} /> Loading campus map…</div>
+                      <div className="legend">
+                        <b>MAP LAYERS</b>
+                        <span><i className="dot green" />Buildings</span>
+                        <span><i className="dot blue" />Indoor Locations</span>
+                        <span><i className="dot orange" />Walking Network</span>
+                      </div>
+                    </div>
+                  }
+                >
                   <DashboardMapPreview />
                 </Suspense>
               </Card>

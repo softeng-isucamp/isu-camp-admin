@@ -70,7 +70,7 @@ export function prefetchRoute(pathname: string, queryClient: QueryClient): void 
     case "/locations":
       void queryClient.prefetchQuery({
         queryKey: LOCATION_DIRECTORY_QUERY_KEY,
-        queryFn: fetchLocationDirectory,
+        queryFn: () => fetchLocationDirectory(),
       });
       break;
     case "/map-editor":
@@ -88,7 +88,7 @@ export function prefetchRoute(pathname: string, queryClient: QueryClient): void 
       });
       void queryClient.prefetchQuery({
         queryKey: LOCATION_DIRECTORY_QUERY_KEY,
-        queryFn: fetchLocationDirectory,
+        queryFn: () => fetchLocationDirectory(),
       });
       break;
     case "/users":

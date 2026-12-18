@@ -18,6 +18,17 @@ const mapBounds: [[number, number], [number, number]] = [
   [16.732, 121.704],
 ];
 
+const SUPPORTS_CANVAS =
+  import.meta.env.MODE !== "test" &&
+  typeof document !== "undefined" &&
+  (() => {
+    try {
+      return Boolean(document.createElement("canvas").getContext?.("2d"));
+    } catch {
+      return false;
+    }
+  })();
+
 const BUILDING_PATH_OPTIONS = {
   color: "#278b70",
   fillColor: "#8fd1bd",
@@ -96,7 +107,7 @@ export function DashboardMapPreview() {
           maxBoundsViscosity={0.7}
           scrollWheelZoom={false}
           zoomControl={false}
-          preferCanvas={true}
+          preferCanvas={SUPPORTS_CANVAS}
           className="dashboard-leaflet-map"
         >
           {basemap === "satellite" ? (
