@@ -33,6 +33,33 @@ export interface BuildingOverlapWarning {
   advisory: true;
 }
 
+type PolygonBounds = [number, number, number, number];
+
+const orientation = (
+  aLat: number,
+  aLng: number,
+  bLat: number,
+  bLng: number,
+  cLat: number,
+  cLng: number,
+): number => {
+  const val = (bLat - aLat) * (cLng - aLng) - (bLng - aLng) * (cLat - aLat);
+  return Math.abs(val) < Number.EPSILON ? 0 : val > 0 ? 1 : 2;
+};
+
+const onSegment = (
+  aLat: number,
+  aLng: number,
+  bLat: number,
+  bLng: number,
+  cLat: number,
+  cLng: number,
+): boolean =>
+  (aLat < cLat ? aLat : cLat) <= bLat
+  && bLat <= (aLat > cLat ? aLat : cLat)
+  && (aLng < cLng ? aLng : cLng) <= bLng
+  && bLng <= (aLng > cLng ? aLng : cLng);
+
 /** Check if two line segments (p1-p2 and p3-p4) intersect. */
 function segmentsIntersect(
   p1: MapPoint,
@@ -40,35 +67,39 @@ function segmentsIntersect(
   p3: MapPoint,
   p4: MapPoint,
 ): boolean {
-  const orientation = (a: MapPoint, b: MapPoint, c: MapPoint) => {
-    const val = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    return Math.abs(val) < Number.EPSILON ? 0 : val > 0 ? 1 : 2;
-  };
-  const onSegment = (a: MapPoint, b: MapPoint, c: MapPoint) =>
-    Math.min(a[0], c[0]) <= b[0] && b[0] <= Math.max(a[0], c[0])
-    && Math.min(a[1], c[1]) <= b[1] && b[1] <= Math.max(a[1], c[1]);
+  const p1Lat = p1[0];
+  const p1Lng = p1[1];
+  const p2Lat = p2[0];
+  const p2Lng = p2[1];
+  const p3Lat = p3[0];
+  const p3Lng = p3[1];
+  const p4Lat = p4[0];
+  const p4Lng = p4[1];
 
-  const o1 = orientation(p1, p2, p3);
-  const o2 = orientation(p1, p2, p4);
-  const o3 = orientation(p3, p4, p1);
-  const o4 = orientation(p3, p4, p2);
+  const o1 = orientation(p1Lat, p1Lng, p2Lat, p2Lng, p3Lat, p3Lng);
+  const o2 = orientation(p1Lat, p1Lng, p2Lat, p2Lng, p4Lat, p4Lng);
+  const o3 = orientation(p3Lat, p3Lng, p4Lat, p4Lng, p1Lat, p1Lng);
+  const o4 = orientation(p3Lat, p3Lng, p4Lat, p4Lng, p2Lat, p2Lng);
 
   if (o1 !== o2 && o3 !== o4) return true;
-  if (o1 === 0 && onSegment(p1, p3, p2)) return true;
-  if (o2 === 0 && onSegment(p1, p4, p2)) return true;
-  if (o3 === 0 && onSegment(p3, p1, p4)) return true;
-  if (o4 === 0 && onSegment(p3, p2, p4)) return true;
+  if (o1 === 0 && onSegment(p1Lat, p1Lng, p3Lat, p3Lng, p2Lat, p2Lng)) return true;
+  if (o2 === 0 && onSegment(p1Lat, p1Lng, p4Lat, p4Lng, p2Lat, p2Lng)) return true;
+  if (o3 === 0 && onSegment(p3Lat, p3Lng, p1Lat, p1Lng, p4Lat, p4Lng)) return true;
+  if (o4 === 0 && onSegment(p3Lat, p3Lng, p2Lat, p2Lng, p4Lat, p4Lng)) return true;
   return false;
 }
 
+const polygonBoundsCache = new WeakMap<readonly MapPoint[], PolygonBounds>();
+
 /** Compute axis-aligned bounding box [minLat, maxLat, minLng, maxLng] of a polygon. */
-function polygonBounds(points: readonly MapPoint[]): [number, number, number, number] {
+function polygonBounds(points: readonly MapPoint[]): PolygonBounds {
   let minLat = Infinity;
   let maxLat = -Infinity;
   let minLng = Infinity;
   let maxLng = -Infinity;
   for (let i = 0; i < points.length; i += 1) {
-    const [lat, lng] = points[i];
+    const lat = points[i][0];
+    const lng = points[i][1];
     if (lat < minLat) minLat = lat;
     if (lat > maxLat) maxLat = lat;
     if (lng < minLng) minLng = lng;
@@ -77,40 +108,57 @@ function polygonBounds(points: readonly MapPoint[]): [number, number, number, nu
   return [minLat, maxLat, minLng, maxLng];
 }
 
-function boundsOverlap(
-  a: [number, number, number, number],
-  b: [number, number, number, number],
-): boolean {
+function cachedPolygonBounds(points: readonly MapPoint[]): PolygonBounds {
+  const cached = polygonBoundsCache.get(points);
+  if (cached) return cached;
+  const bounds = polygonBounds(points);
+  polygonBoundsCache.set(points, bounds);
+  return bounds;
+}
+
+function boundsOverlap(a: PolygonBounds, b: PolygonBounds): boolean {
   return a[0] <= b[1] && a[1] >= b[0] && a[2] <= b[3] && a[3] >= b[2];
+}
+
+function polygonsOverlapWithBounds(
+  polyA: MapPoint[],
+  boundsA: PolygonBounds,
+  polyB: MapPoint[],
+  boundsB: PolygonBounds,
+): boolean {
+  if (!boundsOverlap(boundsA, boundsB)) return false;
+
+  // 1. Check if any edge of A intersects any edge of B
+  for (let i = 0; i < polyA.length; i += 1) {
+    const a1 = polyA[i];
+    const a2 = polyA[(i + 1) % polyA.length];
+    const aMinLat = a1[0] < a2[0] ? a1[0] : a2[0];
+    const aMaxLat = a1[0] > a2[0] ? a1[0] : a2[0];
+    const aMinLng = a1[1] < a2[1] ? a1[1] : a2[1];
+    const aMaxLng = a1[1] > a2[1] ? a1[1] : a2[1];
+    for (let j = 0; j < polyB.length; j += 1) {
+      const b1 = polyB[j];
+      const b2 = polyB[(j + 1) % polyB.length];
+      if (
+        (b1[0] < aMinLat && b2[0] < aMinLat)
+        || (b1[0] > aMaxLat && b2[0] > aMaxLat)
+        || (b1[1] < aMinLng && b2[1] < aMinLng)
+        || (b1[1] > aMaxLng && b2[1] > aMaxLng)
+      ) {
+        continue;
+      }
+      if (segmentsIntersect(a1, a2, b1, b2)) return true;
+    }
+  }
+
+  // 2. With no intersecting or touching edges, containment holds iff one vertex of either lies inside the other.
+  return pointInPolygon(polyA[0], polyB) || pointInPolygon(polyB[0], polyA);
 }
 
 /** Returns true if two simple polygons overlap in 2D space. */
 export function polygonsOverlap(polyA: MapPoint[], polyB: MapPoint[]): boolean {
   if (polyA.length < 3 || polyB.length < 3) return false;
-  if (!boundsOverlap(polygonBounds(polyA), polygonBounds(polyB))) return false;
-
-  // 1. Check if any edge of A intersects any edge of B
-  for (let i = 0; i < polyA.length; i++) {
-    const a1 = polyA[i];
-    const a2 = polyA[(i + 1) % polyA.length];
-    for (let j = 0; j < polyB.length; j++) {
-      const b1 = polyB[j];
-      const b2 = polyB[(j + 1) % polyB.length];
-      if (segmentsIntersect(a1, a2, b1, b2)) return true;
-    }
-  }
-
-  // 2. Check if any vertex of A is strictly inside B
-  for (const pt of polyA) {
-    if (pointInPolygon(pt, polyB)) return true;
-  }
-
-  // 3. Check if any vertex of B is strictly inside A
-  for (const pt of polyB) {
-    if (pointInPolygon(pt, polyA)) return true;
-  }
-
-  return false;
+  return polygonsOverlapWithBounds(polyA, polygonBounds(polyA), polyB, polygonBounds(polyB));
 }
 
 export function validateBuildingFootprintGeometry(
@@ -148,12 +196,14 @@ export function findFirstOverlappingBuilding(
   excludeBuildingId?: string | null,
 ): Building | null {
   if (points.length < 3) return null;
+  const targetBounds = polygonBounds(points);
 
-  for (const building of candidates) {
+  for (let i = 0; i < candidates.length; i += 1) {
+    const building = candidates[i];
     if (excludeBuildingId && building.id === excludeBuildingId) continue;
     if (!building.points || building.points.length < 3) continue;
 
-    if (polygonsOverlap(points, building.points)) {
+    if (polygonsOverlapWithBounds(points, targetBounds, building.points, cachedPolygonBounds(building.points))) {
       return building;
     }
   }

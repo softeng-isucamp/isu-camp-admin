@@ -29,7 +29,7 @@ export interface WorkingSessionJournal {
 const storageKey = ({ administratorId, projectId }: WorkingSessionKey) =>
   `isu-map-editor-working-session:v1:${encodeURIComponent(administratorId)}:${encodeURIComponent(projectId)}`;
 
-const TOOL_TYPES: readonly ActiveToolDraft["toolType"][] = ["point", "polygon", "pathway"];
+const TOOL_TYPES: ReadonlySet<string> = new Set<ActiveToolDraft["toolType"]>(["point", "polygon", "pathway"]);
 
 /** A draft with the right shape, whatever tool it belongs to. */
 const isDraftShaped = (value: unknown): value is ActiveToolDraft => {
@@ -42,25 +42,27 @@ const isDraftShaped = (value: unknown): value is ActiveToolDraft => {
     && typeof candidate.isSuspended === "boolean";
 };
 
-const isRestorableDraft = (value: ActiveToolDraft) => TOOL_TYPES.includes(value.toolType);
+const isRestorableDraft = (value: ActiveToolDraft) => TOOL_TYPES.has(value.toolType);
 
-const OPERATION_TYPES: readonly WorkingOperationType[] = [
+const OPERATION_TYPES: ReadonlySet<string> = new Set<WorkingOperationType>([
   "create_entity",
   "update_geometry",
   "update_properties",
   "retire_entity",
   "restore_entity",
   "compound_batch",
-];
-const SPATIAL_DOMAINS: readonly SpatialDomain[] = ["Locations", "Walking Network"];
+]);
+const SPATIAL_DOMAINS: ReadonlySet<string> = new Set<SpatialDomain>(["Locations", "Walking Network"]);
 
 const isKnownOperation = (value: unknown): value is WorkingOperation => {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<WorkingOperation>;
   return typeof candidate.id === "string"
     && typeof candidate.entityId === "string"
-    && OPERATION_TYPES.includes(candidate.type as WorkingOperationType)
-    && SPATIAL_DOMAINS.includes(candidate.domain as SpatialDomain);
+    && typeof candidate.type === "string"
+    && OPERATION_TYPES.has(candidate.type)
+    && typeof candidate.domain === "string"
+    && SPATIAL_DOMAINS.has(candidate.domain);
 };
 
 /** Keeps a recorded operation only if it, and everything nested in it, is still understood. */
@@ -106,6 +108,52 @@ const dropUnrestorableEntries = (session: StoredWorkingSession): StoredWorkingSe
 };
 
 export function createWorkingSessionJournal(storage: WorkingSessionStorage): WorkingSessionJournal {
+  let cachedPastOps: {
+    opsRef: WorkingOperation[];
+    length: number;
+    firstOp: WorkingOperation | undefined;
+    firstId: string | undefined;
+    lastOp: WorkingOperation | undefined;
+    lastId: string | undefined;
+    lastTimestamp: number | undefined;
+    json: string;
+  } | null = null;
+
+  const serializePastOperations = (pastOperations: WorkingOperation[]): string => {
+    const length = pastOperations.length;
+    const firstOp = length > 0 ? pastOperations[0] : undefined;
+    const lastOp = length > 0 ? pastOperations[length - 1] : undefined;
+    const firstId = firstOp?.id;
+    const lastId = lastOp?.id;
+    const lastTimestamp = lastOp?.timestamp;
+
+    if (
+      cachedPastOps !== null
+      && cachedPastOps.opsRef === pastOperations
+      && cachedPastOps.length === length
+      && cachedPastOps.firstOp === firstOp
+      && cachedPastOps.firstId === firstId
+      && cachedPastOps.lastOp === lastOp
+      && cachedPastOps.lastId === lastId
+      && cachedPastOps.lastTimestamp === lastTimestamp
+    ) {
+      return cachedPastOps.json;
+    }
+
+    const json = JSON.stringify(pastOperations);
+    cachedPastOps = { opsRef: pastOperations, length, firstOp, firstId, lastOp, lastId, lastTimestamp, json };
+    return json;
+  };
+
+  const serializeSession = (session: StoredWorkingSession): string => {
+    const { snapshot } = session;
+    const pastOperationsJson = serializePastOperations(snapshot.pastOperations);
+    const activeDraftJson = JSON.stringify(snapshot.activeDraft);
+    const suspendedDraftsJson = JSON.stringify(snapshot.suspendedDrafts);
+    const savedCheckpointIndexJson = JSON.stringify(snapshot.savedCheckpointIndex);
+    return `{"schemaVersion":${JSON.stringify(session.schemaVersion)},"snapshot":{"schemaVersion":${JSON.stringify(snapshot.schemaVersion)},"pastOperations":${pastOperationsJson},"activeDraft":${activeDraftJson},"suspendedDrafts":${suspendedDraftsJson},"savedCheckpointIndex":${savedCheckpointIndexJson}}}`;
+  };
+
   return {
     load(key) {
       const raw = storage.getItem(storageKey(key));
@@ -118,7 +166,17 @@ export function createWorkingSessionJournal(storage: WorkingSessionStorage): Wor
       }
     },
     save(key, session) {
-      storage.setItem(storageKey(key), JSON.stringify(session));
+      try {
+        storage.setItem(storageKey(key), serializeSession(session));
+      } catch (err) {
+        if (err instanceof DOMException && (err.name === "QuotaExceededError" || err.code === 22)) {
+          return;
+        }
+        if (err && typeof err === "object" && "name" in err && (err as { name?: unknown }).name === "QuotaExceededError") {
+          return;
+        }
+        throw err;
+      }
     },
   };
 }

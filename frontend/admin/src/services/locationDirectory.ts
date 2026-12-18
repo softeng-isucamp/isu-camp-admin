@@ -23,5 +23,10 @@ export async function fetchLocationDirectory(
       return page;
     }),
   );
-  return [first, ...remaining].flatMap((page) => page.items);
+  const all: Location[] = [];
+  for (const item of first.items) all.push(item);
+  for (const page of remaining) {
+    for (const item of page.items) all.push(item);
+  }
+  return all;
 }

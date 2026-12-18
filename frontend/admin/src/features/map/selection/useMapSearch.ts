@@ -23,6 +23,15 @@ export interface MapSearchFocus {
   reportInfo: (text: string) => void;
 }
 
+const MAX_SEARCH_RESULTS = 8;
+const EMPTY_RESULTS: MapSearchResult[] = [];
+
+interface IndexedEntry<T> {
+  item: T;
+  nameLower: string;
+  subLower: string;
+}
+
 /** Campus place search: query state, matching results, and picking a result. */
 export function useMapSearch(
   data: SearchableMapData,
@@ -45,28 +54,83 @@ export function useMapSearch(
   };
   const [search, setSearch] = useState("");
 
-  const results = useMemo(() => {
-    if (!search.trim()) return [];
-    const q = search.trim().toLowerCase();
-    const allLocs = directoryLocations.length ? directoryLocations : overlayLocations;
-    const allNodes = directoryNodes.length ? directoryNodes : overlayNodes;
-    const allPaths = pathways;
+  const allLocs = directoryLocations.length ? directoryLocations : overlayLocations;
+  const allNodes = directoryNodes.length ? directoryNodes : overlayNodes;
 
-    const matchedLocs = allLocs
-      .filter((l) => l.name.toLowerCase().includes(q) || l.type.toLowerCase().includes(q))
-      .map((item) => ({ ...item, kind: "Location" as const }));
-    const matchedNodes = allNodes
-      .filter((n) => n.name.toLowerCase().includes(q) || n.nodeType.toLowerCase().includes(q))
-      .map((item) => ({ ...item, kind: "Route Node" as const }));
-    const matchedPaths = allPaths
-      .filter((p) => p.name.toLowerCase().includes(q) || p.shade.toLowerCase().includes(q))
-      .map((item) => ({ ...item, kind: "Pathway" as const }));
-    return [...matchedLocs, ...matchedNodes, ...matchedPaths].slice(0, 8);
-  }, [pathways, directoryLocations, directoryNodes, overlayLocations, overlayNodes, search]);
+  const indexedLocs = useMemo<IndexedEntry<Location>[]>(
+    () => allLocs.map((item) => ({ item, nameLower: item.name.toLowerCase(), subLower: item.type.toLowerCase() })),
+    [allLocs],
+  );
+  const indexedNodes = useMemo<IndexedEntry<RouteNode>[]>(
+    () => allNodes.map((item) => ({ item, nameLower: item.name.toLowerCase(), subLower: item.nodeType.toLowerCase() })),
+    [allNodes],
+  );
+  const indexedPaths = useMemo<IndexedEntry<Pathway>[]>(
+    () => pathways.map((item) => ({ item, nameLower: item.name.toLowerCase(), subLower: item.shade.toLowerCase() })),
+    [pathways],
+  );
+
+  const buildingsById = useMemo(() => {
+    const map = new Map<string, Building>();
+    for (const building of buildings) {
+      if (!map.has(building.id)) map.set(building.id, building);
+    }
+    return map;
+  }, [buildings]);
+
+  const pathwaysById = useMemo(() => {
+    const map = new Map<string, Pathway>();
+    for (const path of pathways) {
+      if (!map.has(path.id)) map.set(path.id, path);
+    }
+    return map;
+  }, [pathways]);
+
+  const directoryNodesById = useMemo(() => {
+    const map = new Map<string, RouteNode>();
+    for (const node of directoryNodes) {
+      if (!map.has(node.id)) map.set(node.id, node);
+    }
+    return map;
+  }, [directoryNodes]);
+
+  const overlayNodesById = useMemo(() => {
+    const map = new Map<string, RouteNode>();
+    for (const node of overlayNodes) {
+      if (!map.has(node.id)) map.set(node.id, node);
+    }
+    return map;
+  }, [overlayNodes]);
+
+  const results = useMemo(() => {
+    const trimmed = search.trim();
+    if (!trimmed) return EMPTY_RESULTS;
+    const q = trimmed.toLowerCase();
+    const matches: MapSearchResult[] = [];
+    for (let i = 0; i < indexedLocs.length && matches.length < MAX_SEARCH_RESULTS; i += 1) {
+      const entry = indexedLocs[i];
+      if (entry.nameLower.includes(q) || entry.subLower.includes(q)) {
+        matches.push({ ...entry.item, kind: "Location" });
+      }
+    }
+    for (let i = 0; i < indexedNodes.length && matches.length < MAX_SEARCH_RESULTS; i += 1) {
+      const entry = indexedNodes[i];
+      if (entry.nameLower.includes(q) || entry.subLower.includes(q)) {
+        matches.push({ ...entry.item, kind: "Route Node" });
+      }
+    }
+    for (let i = 0; i < indexedPaths.length && matches.length < MAX_SEARCH_RESULTS; i += 1) {
+      const entry = indexedPaths[i];
+      if (entry.nameLower.includes(q) || entry.subLower.includes(q)) {
+        matches.push({ ...entry.item, kind: "Pathway" });
+      }
+    }
+    return matches;
+  }, [indexedLocs, indexedNodes, indexedPaths, search]);
 
   const selectResult = (item: MapSearchResult) => {
     const placeBuilding = item.kind === "Location" && item.type === "Place"
-      ? buildings.find((building) => building.id === item.id)
+      ? buildingsById.get(item.id)
       : undefined;
     if (item.kind === "Location" && placeBuilding) {
       // A Place with a footprint opens the same Building inspector as its pin on the map, with all its actions.
@@ -83,9 +147,9 @@ export function useMapSearch(
       flyTo([item.lat, item.lng]);
     } else if (item.kind === "Pathway") {
       selectObject({ type: "pathway", id: item.id });
-      const p = pathways.find((path) => path.id === item.id);
+      const p = pathwaysById.get(item.id);
       if (p) {
-        const src = directoryNodes.find((n) => n.id === p.sourceNodeId) || overlayNodes.find((n) => n.id === p.sourceNodeId);
+        const src = directoryNodesById.get(p.sourceNodeId) ?? overlayNodesById.get(p.sourceNodeId);
         if (src) flyTo([src.lat, src.lng]);
       }
     }

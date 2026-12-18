@@ -108,6 +108,87 @@ export const PointMoveLayer = memo(function PointMoveLayer({
     weight: 2,
   }), [outsideBoundary]);
 
+  const handlersContextRef = useRef({
+    origin,
+    position,
+    snapTargets,
+    campusBoundary,
+    outsideBoundary,
+    badgeText,
+    onPositionChange,
+    onDropRejected,
+    onDraggingChange,
+    projectPoint,
+    resolvePosition,
+    setOutsideClass,
+    setBadgeText,
+  });
+  handlersContextRef.current = {
+    origin,
+    position,
+    snapTargets,
+    campusBoundary,
+    outsideBoundary,
+    badgeText,
+    onPositionChange,
+    onDropRejected,
+    onDraggingChange,
+    projectPoint,
+    resolvePosition,
+    setOutsideClass,
+    setBadgeText,
+  };
+
+  const markerEventHandlers = useMemo(() => ({
+    dragstart: () => {
+      const ctx = handlersContextRef.current;
+      document.body.classList.add("map-actively-dragging");
+      projectedTargetsRef.current = preprojectSnapTargets(ctx.snapTargets, ctx.projectPoint);
+      ctx.onDraggingChange(true);
+    },
+    drag: (event: L.LeafletEvent) => {
+      const ctx = handlersContextRef.current;
+      const resolved = ctx.resolvePosition(event);
+      const tether = tetherRef.current;
+      if (tether && typeof tether.setLatLngs === "function") {
+        if (resolved.snapped) {
+          (event.target as L.Marker).setLatLng?.(resolved.point);
+        }
+        tether.setLatLngs([ctx.origin, resolved.point]);
+        const isOutside = !pointOnCampus(resolved.point, ctx.campusBoundary);
+        if (isOutside !== lastOutsideRef.current) {
+          lastOutsideRef.current = isOutside;
+          tether.setStyle?.({ color: isOutside ? MAP_DANGER : "#005931" });
+          ctx.setOutsideClass(isOutside);
+        }
+        if (badgeRef.current) {
+          const dist = distanceInMeters(ctx.origin, resolved.point);
+          ctx.setBadgeText(`Δ ${dist.toFixed(1)}m${resolved.snapped ? " (Snapped)" : ""}`);
+        }
+      } else {
+        ctx.onPositionChange(resolved.point, resolved.snapped);
+      }
+    },
+    dragend: (event: L.LeafletEvent) => {
+      const ctx = handlersContextRef.current;
+      document.body.classList.remove("map-actively-dragging");
+      const resolved = ctx.resolvePosition(event);
+      projectedTargetsRef.current = null;
+      if (pointOnCampus(resolved.point, ctx.campusBoundary)) {
+        ctx.onPositionChange(resolved.point, resolved.snapped);
+      } else {
+        tetherRef.current?.setLatLngs?.([ctx.origin, ctx.position]);
+        movingMarkerRef.current?.setLatLng?.(ctx.position);
+        lastOutsideRef.current = ctx.outsideBoundary;
+        tetherRef.current?.setStyle?.({ color: ctx.outsideBoundary ? MAP_DANGER : "#005931" });
+        ctx.setOutsideClass(ctx.outsideBoundary);
+        ctx.setBadgeText(ctx.badgeText);
+        ctx.onDropRejected();
+      }
+      ctx.onDraggingChange(false);
+    },
+  }), []);
+
   return (
     <>
       <Marker position={origin} icon={ghostPointIcon} />
@@ -127,52 +208,7 @@ export const PointMoveLayer = memo(function PointMoveLayer({
         position={position}
         icon={movingPointIcon}
         draggable
-        eventHandlers={{
-          dragstart: () => {
-            document.body.classList.add("map-actively-dragging");
-            projectedTargetsRef.current = preprojectSnapTargets(snapTargets, projectPoint);
-            onDraggingChange(true);
-          },
-          drag: (event) => {
-            const resolved = resolvePosition(event);
-            const tether = tetherRef.current;
-            if (tether && typeof tether.setLatLngs === "function") {
-              if (resolved.snapped) {
-                (event.target as L.Marker).setLatLng?.(resolved.point);
-              }
-              tether.setLatLngs([origin, resolved.point]);
-              const isOutside = !pointOnCampus(resolved.point, campusBoundary);
-              if (isOutside !== lastOutsideRef.current) {
-                lastOutsideRef.current = isOutside;
-                tether.setStyle?.({ color: isOutside ? MAP_DANGER : "#005931" });
-                setOutsideClass(isOutside);
-              }
-              if (badgeRef.current) {
-                const dist = distanceInMeters(origin, resolved.point);
-                setBadgeText(`Δ ${dist.toFixed(1)}m${resolved.snapped ? " (Snapped)" : ""}`);
-              }
-            } else {
-              onPositionChange(resolved.point, resolved.snapped);
-            }
-          },
-          dragend: (event) => {
-            document.body.classList.remove("map-actively-dragging");
-            const resolved = resolvePosition(event);
-            projectedTargetsRef.current = null;
-            if (pointOnCampus(resolved.point, campusBoundary)) {
-              onPositionChange(resolved.point, resolved.snapped);
-            } else {
-              tetherRef.current?.setLatLngs?.([origin, position]);
-              movingMarkerRef.current?.setLatLng?.(position);
-              lastOutsideRef.current = outsideBoundary;
-              tetherRef.current?.setStyle?.({ color: outsideBoundary ? MAP_DANGER : "#005931" });
-              setOutsideClass(outsideBoundary);
-              setBadgeText(badgeText);
-              onDropRejected();
-            }
-            onDraggingChange(false);
-          },
-        }}
+        eventHandlers={markerEventHandlers}
       />
     </>
   );

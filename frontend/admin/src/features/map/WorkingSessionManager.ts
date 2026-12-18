@@ -46,13 +46,18 @@ export class WorkingSessionManager {
   }
 
   public exportSnapshot(): WorkingSessionSnapshot {
-    return structuredClone({
+    return structuredClone(this.getSnapshotForSerialization());
+  }
+
+  /** Read-only snapshot view for direct serialization without structuredClone. */
+  public getSnapshotForSerialization(): WorkingSessionSnapshot {
+    return {
       schemaVersion: 1 as const,
       pastOperations: this.pastOperations,
       activeDraft: this.activeDraft,
       suspendedDrafts: this.suspendedDrafts,
       savedCheckpointIndex: this.savedCheckpointIndex,
-    });
+    };
   }
 
   public hydrate(snapshot: WorkingSessionSnapshot): void {

@@ -11,19 +11,43 @@ export const isPositionedLocation = (location: Location): location is Location &
   location.positioned && location.lat !== null && location.lng !== null;
 
 /** The Building a Location sits in: its parent by ID, else the Building its record names. Places have none. */
-export const parentBuildingOf = (location: Location, buildings: Building[]): Building | undefined =>
-  location.type === "Place"
-    ? undefined
-    : buildings.find((building) => building.id === location.parentId) ?? buildings.find((building) => belongsToBuilding(location, building));
+export const parentBuildingOf = (location: Location, buildings: Building[]): Building | undefined => {
+  if (location.type === "Place") return undefined;
+  let nameMatch: Building | undefined;
+  for (let i = 0; i < buildings.length; i += 1) {
+    const building = buildings[i];
+    if (building.id === location.parentId) return building;
+    if (!nameMatch && location.building === building.name) nameMatch = building;
+  }
+  return nameMatch;
+};
+
+const footprintBoundsCache = new WeakMap<[number, number][], [[number, number], [number, number]]>();
 
 /** The bounds that frame a Building's footprint, or null when it has too few points to be an area. */
-export const footprintBounds = (points: [number, number][]): [[number, number], [number, number]] | null =>
-  points.length >= 3
-    ? [
-      [Math.min(...points.map(([lat]) => lat)), Math.min(...points.map(([, lng]) => lng))],
-      [Math.max(...points.map(([lat]) => lat)), Math.max(...points.map(([, lng]) => lng))],
-    ]
-    : null;
+export const footprintBounds = (points: [number, number][]): [[number, number], [number, number]] | null => {
+  if (points.length < 3) return null;
+  const cached = footprintBoundsCache.get(points);
+  if (cached) return cached;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  for (let i = 0; i < points.length; i += 1) {
+    const lat = points[i][0];
+    const lng = points[i][1];
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+    if (lng < minLng) minLng = lng;
+    if (lng > maxLng) maxLng = lng;
+  }
+  const bounds: [[number, number], [number, number]] = [
+    [minLat, minLng],
+    [maxLat, maxLng],
+  ];
+  footprintBoundsCache.set(points, bounds);
+  return bounds;
+};
 
 /** The parent Building Location an indoor Location is added under, derived from the Building when it has no Location record. */
 export const indoorLocationParent = (building: Building, locations: Location[]): Location =>

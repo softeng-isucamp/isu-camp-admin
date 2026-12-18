@@ -37,6 +37,18 @@ interface UsePathwayEditingOptions {
   onError: (message: string) => void;
 }
 
+function pathPointsEqual(
+  left: readonly [number, number][],
+  right: readonly [number, number][],
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i][0] !== right[i][0] || left[i][1] !== right[i][1]) return false;
+  }
+  return true;
+}
+
 /**
  * Pathway editing: the reshape draft (path points, provisional pathway,
  * endpoint selection), staged metadata in the pathway frame, Path Point
@@ -82,43 +94,77 @@ export function usePathwayEditing({
   const [pathStartNodeId, setPathStartNodeId] = useState<string | null>(null);
   const [pathDraftDirty, setPathDraftDirty] = useState(false);
 
-  const geometryPathways = useMemo(() => {
+  const basePathways = useMemo(() => {
     const merged = overlayChanges(directoryPathways, overlay.pathways);
-    const visible = merged.filter((item) => !overlay.deletedPathwayIds.includes(item.id));
-    if (!editingPathId) return visible;
-    return visible.map((item) => item.id === editingPathId
-      ? {
-        ...item,
-        sourceNodeId: pathwayDraft?.id === editingPathId ? pathwayDraft.sourceNodeId : item.sourceNodeId,
-        destinationNodeId: pathwayDraft?.id === editingPathId ? pathwayDraft.destinationNodeId : item.destinationNodeId,
-        status: pathwayDraft?.id === editingPathId ? pathwayDraft.status : item.status,
-        pathPoints,
-      }
-      : item);
+    if (overlay.deletedPathwayIds.length === 0) return merged;
+    const deletedSet = new Set(overlay.deletedPathwayIds);
+    return merged.filter((item) => !deletedSet.has(item.id));
+  }, [directoryPathways, overlay.pathways, overlay.deletedPathwayIds]);
+  const editingDraftMatches = editingPathId !== null && pathwayDraft?.id === editingPathId;
+  const editingSourceId = editingDraftMatches ? pathwayDraft.sourceNodeId : null;
+  const editingDestId = editingDraftMatches ? pathwayDraft.destinationNodeId : null;
+  const editingStatus = editingDraftMatches ? pathwayDraft.status : null;
+  const editingPathPoints = editingPathId !== null ? pathPoints : null;
+  const geometryPathways = useMemo(() => {
+    if (!editingPathId) return basePathways;
+    const index = basePathways.findIndex((item) => item.id === editingPathId);
+    if (index === -1) return basePathways;
+    const item = basePathways[index];
+    const nextSourceNodeId = editingSourceId !== null ? editingSourceId : item.sourceNodeId;
+    const nextDestinationNodeId = editingDestId !== null ? editingDestId : item.destinationNodeId;
+    const nextStatus = editingStatus !== null ? editingStatus : item.status;
+    const nextPathPoints = editingPathPoints ?? item.pathPoints;
+    if (
+      nextSourceNodeId === item.sourceNodeId
+      && nextDestinationNodeId === item.destinationNodeId
+      && nextStatus === item.status
+      && pathPointsEqual(nextPathPoints, item.pathPoints)
+    ) {
+      return basePathways;
+    }
+    const next = basePathways.slice();
+    next[index] = {
+      ...item,
+      sourceNodeId: nextSourceNodeId,
+      destinationNodeId: nextDestinationNodeId,
+      status: nextStatus,
+      pathPoints: nextPathPoints,
+    };
+    return next;
   }, [
-    overlay.deletedPathwayIds,
-    directoryPathways,
+    basePathways,
     editingPathId,
-    overlay.pathways,
-    pathwayDraft?.id,
-    pathwayDraft?.sourceNodeId,
-    pathwayDraft?.destinationNodeId,
-    pathwayDraft?.status,
-    pathPoints,
+    editingSourceId,
+    editingDestId,
+    editingStatus,
+    editingPathPoints,
   ]);
   const currentPathways = useMemo(() => {
-    const merged = overlayChanges(directoryPathways, overlay.pathways);
-    const visible = merged.filter((item) => !overlay.deletedPathwayIds.includes(item.id));
-    return editingPathId ? visible.map((item) => item.id === editingPathId
-      ? { ...item, ...(pathwayDraft?.id === editingPathId ? pathwayDraft : {}), pathPoints }
-      : item) : visible;
-  }, [overlay.deletedPathwayIds, directoryPathways, editingPathId, overlay.pathways, pathwayDraft, pathPoints]);
+    if (!editingPathId) return basePathways;
+    const index = basePathways.findIndex((item) => item.id === editingPathId);
+    if (index === -1) return basePathways;
+    const item = basePathways[index];
+    const next = basePathways.slice();
+    next[index] = {
+      ...item,
+      ...(pathwayDraft?.id === editingPathId ? pathwayDraft : {}),
+      pathPoints,
+    };
+    return next;
+  }, [basePathways, editingPathId, pathwayDraft, pathPoints]);
+  const pathwayById = useMemo(() => {
+    const map = new Map<string, Pathway>();
+    for (let i = 0; i < currentPathways.length; i += 1) {
+      map.set(currentPathways[i].id, currentPathways[i]);
+    }
+    return map;
+  }, [currentPathways]);
   const pathwayCrossings = useMemo(
     () => findPathwayCrossings(geometryPathways, currentNodes),
     [currentNodes, geometryPathways],
   );
-  const selectedPath = selectedPathId ? currentPathways.find((item) => item.id === selectedPathId) : undefined;
-  const activePathway = currentPathways.find((p) => p.id === editingPathId);
+  const selectedPath = selectedPathId ? pathwayById.get(selectedPathId) : undefined;
+  const activePathway = editingPathId ? pathwayById.get(editingPathId) : undefined;
   const targetPathId = editingPathId ?? selectedPathId;
   const canModify = can(targetPathId && targetPathId !== provisionalPathwayId ? "edit" : "add");
   const guardedSetter = <T,>(setter: Dispatch<SetStateAction<T>>): Dispatch<SetStateAction<T>> =>
@@ -220,7 +266,7 @@ export function usePathwayEditing({
    * pathway is unknown.
    */
   const loadForSelection = (id: string): "edit" | "inspect" | null => {
-    const path = currentPathways.find((p) => p.id === id);
+    const path = pathwayById.get(id);
     if (!path) return null;
     setPathwayDraft({ ...path });
     setPathwayDraftOriginal({ ...path });
@@ -316,8 +362,8 @@ export function usePathwayEditing({
     crossing: PathwayCrossing,
   ) => {
     if (!can("add")) return;
-    const pathwayA = currentPathways.find((pathway) => pathway.id === crossing.pathwayAId);
-    const pathwayB = currentPathways.find((pathway) => pathway.id === crossing.pathwayBId);
+    const pathwayA = pathwayById.get(crossing.pathwayAId);
+    const pathwayB = pathwayById.get(crossing.pathwayBId);
     if (!pathwayA || !pathwayB) return;
     if (!beginSaving("route-node")) return;
     const provisional = createRoutableCrossing(pathwayA, pathwayB, currentNodes, crossing.point, `pending-junction-${Date.now()}`);
@@ -430,7 +476,7 @@ export function usePathwayEditing({
         existingNodeId: conversionDraft.existingNodeId,
         pathways: conversionDraft.pathways,
       });
-      const original = currentPathways.find((item) => item.id === conversionDraft.pathwayId);
+      const original = pathwayById.get(conversionDraft.pathwayId);
       if (original) overlay.putPathways([{ ...original, status: "Closed" }, ...result.pathways]);
       if (!conversionDraft.existingNodeId) overlay.putNode(result.node);
       setConversionDraft(null);

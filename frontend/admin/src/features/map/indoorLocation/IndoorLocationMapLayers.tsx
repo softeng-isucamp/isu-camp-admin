@@ -1,9 +1,8 @@
 import { memo, useCallback, useMemo, useRef } from "react";
 import { Marker, Tooltip } from "react-leaflet";
 import type { Building, Location } from "../../../types";
+import type { MapPoint } from "../campusBoundary";
 import { createIndoorLocationIcon } from "../mapIcons";
-import { belongsToBuilding } from "./indoorLocations";
-import type { useIndoorLocationPlacement } from "./useIndoorLocationPlacement";
 
 interface IndoorLocationMarkerItemProps {
   location: Location;
@@ -38,7 +37,8 @@ const IndoorLocationMarkerItem = memo(function IndoorLocationMarkerItem({
 });
 
 interface IndoorLocationMapLayersProps {
-  indoor: ReturnType<typeof useIndoorLocationPlacement>;
+  placementLocationId: string | null;
+  placementPosition: MapPoint | null;
   visibleLocations: Location[];
   contentLocations: Location[];
   buildings: Building[];
@@ -48,24 +48,45 @@ interface IndoorLocationMapLayersProps {
 
 /** Indoor Location markers, plus the preview marker for the Location being positioned. */
 export const IndoorLocationMapLayers = memo(function IndoorLocationMapLayers({
-  indoor,
+  placementLocationId,
+  placementPosition,
   visibleLocations: visibleIndoorLocations,
   contentLocations: buildingContentLocations,
   buildings: currentBuildings,
   selectedLocation,
   onSelectLocation,
 }: IndoorLocationMapLayersProps) {
-  const indoorPlacement = indoor.placement;
   const onSelectRef = useRef(onSelectLocation);
   onSelectRef.current = onSelectLocation;
   const stableOnSelect = useCallback((location: Location) => onSelectRef.current(location), []);
 
+  const { buildingById, buildingByName } = useMemo(() => {
+    const byId = new Map<string, Building>();
+    const byName = new Map<string, Building>();
+    for (let i = 0; i < currentBuildings.length; i += 1) {
+      const building = currentBuildings[i];
+      if (!byId.has(building.id)) byId.set(building.id, building);
+      if (building.name && !byName.has(building.name)) byName.set(building.name, building);
+    }
+    return { buildingById: byId, buildingByName: byName };
+  }, [currentBuildings]);
+
+  const previewLocation = useMemo(() => {
+    if (!placementLocationId || !placementPosition) return null;
+    for (let i = 0; i < buildingContentLocations.length; i += 1) {
+      const item = buildingContentLocations[i];
+      if (item.id === placementLocationId) return item;
+    }
+    return null;
+  }, [placementLocationId, placementPosition, buildingContentLocations]);
+
   return (
     <>
       {visibleIndoorLocations.map((location) => {
-        if (indoorPlacement?.locationId === location.id) return null;
+        if (placementLocationId === location.id) return null;
         const isSelected = selectedLocation !== null && selectedLocation.id === location.id && selectedLocation.type === location.type;
-        const building = currentBuildings.find((item) => belongsToBuilding(location, item));
+        const building = (location.parentId != null ? buildingById.get(location.parentId) : undefined)
+          ?? (location.building != null ? buildingByName.get(location.building) : undefined);
         return (
           <IndoorLocationMarkerItem
             key={`indoor-location:${location.type}:${location.id}`}
@@ -77,14 +98,13 @@ export const IndoorLocationMapLayers = memo(function IndoorLocationMapLayers({
         );
       })}
 
-      {indoorPlacement?.position && (() => {
-        const location = buildingContentLocations.find((item) => item.id === indoorPlacement.locationId);
-        return location ? <Marker
-          key={`indoor-placement-preview:${location.type}:${location.id}`}
-          position={indoorPlacement.position}
-          icon={createIndoorLocationIcon(location.type, true)}
-        /> : null;
-      })()}
+      {previewLocation && placementPosition && (
+        <Marker
+          key={`indoor-placement-preview:${previewLocation.type}:${previewLocation.id}`}
+          position={placementPosition}
+          icon={createIndoorLocationIcon(previewLocation.type, true)}
+        />
+      )}
     </>
   );
 });

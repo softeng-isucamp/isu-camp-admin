@@ -1,21 +1,59 @@
-import { memo, useCallback, useMemo, useRef } from "react";
+import { memo, useCallback, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
 import type L from "leaflet";
-import type { Building, Location, RouteNode } from "../../types";
+import type { Building, Location, Pathway, RouteNode } from "../../types";
 import { BuildingDraftLayer, BuildingFootprintLayer } from "./building/BuildingMapLayers";
-import type { useBuildingFootprintEditing } from "./building/useBuildingFootprintEditing";
 import type { MapPoint } from "./campusBoundary";
 import { IndoorLocationMapLayers } from "./indoorLocation/IndoorLocationMapLayers";
-import type { useIndoorLocationPlacement } from "./indoorLocation/useIndoorLocationPlacement";
 import { LocationMapLayer } from "./location/LocationMapLayer";
 import { PathwayDraftLayer, PathwaysLayer } from "./pathway/PathwayMapLayers";
-import type { usePathwayEditing } from "./pathway/usePathwayEditing";
 import { RouteNodeMarkersLayer, RouteNodePlacementMarker } from "./routeNode/RouteNodeMapLayers";
-import type { useRouteNodePointTool } from "./routeNode/useRouteNodePointTool";
 import type { MapSelection } from "./selection/useMapSelection";
 import type { useVisibleMapObjects } from "./selection/useVisibleMapObjects";
 import { PointMoveLayer } from "./PointMoveLayer";
 import type { PointSnapTarget } from "./pointInteractions";
 import type { EditorMode } from "./types";
+
+export interface MapLayersPathwayState {
+  editingPathId: string | null;
+  activePathway: Pick<Pathway, "id" | "sourceNodeId" | "destinationNodeId"> | null;
+  pathPoints: [number, number][];
+  pathPointDragPreview: { index: number; point: [number, number] } | null;
+  pathwayDraftId: string | null;
+  pathwayDraftType: string | undefined;
+  selectedPathPointIndex: number | null;
+  canModify: boolean;
+  setPathPoints: Dispatch<SetStateAction<[number, number][]>>;
+  setSelectedPathPointIndex: (index: number | null) => void;
+  setPathDraftDirty: (dirty: boolean) => void;
+  setPathPointDragPreview: (preview: { index: number; point: [number, number] } | null) => void;
+  insertPathPoint: (segmentIndex: number) => void;
+}
+
+export interface MapLayersBuildingState {
+  editingBuildingId: string | null;
+  points: MapPoint[];
+  polygonInvalid: boolean;
+  polygonInteraction: "draw" | "reshape" | "move";
+  updatePolygonVertex: (index: number, point: MapPoint) => void;
+  insertPolygonVertex: (index: number) => void;
+  movePolygon: (point: MapPoint) => void;
+}
+
+export interface MapLayersPointToolState {
+  movingId: string | null;
+  moveOrigin: MapPoint | null;
+  position: MapPoint | null;
+  snapped: boolean;
+  editPosition: (point: MapPoint) => void;
+  updateMovePosition: (point: MapPoint, snapped: boolean) => void;
+  rejectDrop: () => void;
+  setDragging: (dragging: boolean) => void;
+}
+
+export interface MapLayersIndoorState {
+  placementLocationId: string | null;
+  placementPosition: MapPoint | null;
+}
 
 interface MapLayersProps {
   view: {
@@ -34,12 +72,10 @@ interface MapLayersProps {
     contentLocations: Location[];
     visibleIndoorLocations: Location[];
   };
-  editors: {
-    pathway: ReturnType<typeof usePathwayEditing>;
-    buildingEditor: ReturnType<typeof useBuildingFootprintEditing>;
-    pointTool: ReturnType<typeof useRouteNodePointTool>;
-    indoor: ReturnType<typeof useIndoorLocationPlacement>;
-  };
+  pathway: MapLayersPathwayState;
+  buildingEditor: MapLayersBuildingState;
+  pointTool: MapLayersPointToolState;
+  indoor: MapLayersIndoorState;
   /** How the moved Route Node sits relative to the campus and its origin. */
   move: {
     snapTargets: PointSnapTarget[];
@@ -57,9 +93,18 @@ interface MapLayersProps {
 }
 
 /** The editable map layers drawn inside the map container. */
-export const MapLayers = memo(function MapLayers({ view, visible, current, editors, move, actions }: MapLayersProps) {
+export const MapLayers = memo(function MapLayers({
+  view,
+  visible,
+  current,
+  pathway,
+  buildingEditor,
+  pointTool,
+  indoor,
+  move,
+  actions,
+}: MapLayersProps) {
   const { mode, layerMode = mode, selected, isOverviewZoom, campusBoundary, mapBounds = null } = view;
-  const { pathway, buildingEditor, pointTool, indoor } = editors;
   const polylineRegistryRef = useRef<Map<string, L.Polyline>>(new Map());
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
@@ -114,7 +159,11 @@ export const MapLayers = memo(function MapLayers({ view, visible, current, edito
       />
 
       <PathwaysLayer
-        pathway={pathway}
+        editingPathId={pathway.editingPathId}
+        pathPoints={pathway.pathPoints}
+        pathPointDragPreview={pathway.pathPointDragPreview}
+        pathwayDraftId={pathway.pathwayDraftId}
+        pathwayDraftType={pathway.pathwayDraftType}
         pathways={visible.pathways}
         nodes={current.nodes}
         mode={layerMode}
@@ -134,7 +183,8 @@ export const MapLayers = memo(function MapLayers({ view, visible, current, edito
       />
 
       <IndoorLocationMapLayers
-        indoor={indoor}
+        placementLocationId={indoor.placementLocationId}
+        placementPosition={indoor.placementPosition}
         visibleLocations={current.visibleIndoorLocations}
         contentLocations={current.contentLocations}
         buildings={current.buildings}
@@ -153,7 +203,16 @@ export const MapLayers = memo(function MapLayers({ view, visible, current, edito
       />
 
       <PathwayDraftLayer
-        pathway={pathway}
+        activePathway={pathway.activePathway}
+        editingPathId={pathway.editingPathId}
+        pathPoints={pathway.pathPoints}
+        selectedPathPointIndex={pathway.selectedPathPointIndex}
+        canModify={pathway.canModify}
+        setPathPoints={pathway.setPathPoints}
+        setSelectedPathPointIndex={pathway.setSelectedPathPointIndex}
+        setPathDraftDirty={pathway.setPathDraftDirty}
+        setPathPointDragPreview={pathway.setPathPointDragPreview}
+        insertPathPoint={pathway.insertPathPoint}
         nodes={current.nodes}
         mode={mode}
         campusBoundary={campusBoundary}
@@ -164,7 +223,12 @@ export const MapLayers = memo(function MapLayers({ view, visible, current, edito
       />
 
       <BuildingDraftLayer
-        editor={buildingEditor}
+        points={buildingEditor.points}
+        polygonInvalid={buildingEditor.polygonInvalid}
+        polygonInteraction={buildingEditor.polygonInteraction}
+        updatePolygonVertex={buildingEditor.updatePolygonVertex}
+        insertPolygonVertex={buildingEditor.insertPolygonVertex}
+        movePolygon={buildingEditor.movePolygon}
         mode={mode}
         campusBoundary={campusBoundary}
         isOverviewZoom={isOverviewZoom}
@@ -187,7 +251,8 @@ export const MapLayers = memo(function MapLayers({ view, visible, current, edito
       )}
 
       <RouteNodePlacementMarker
-        pointTool={pointTool}
+        position={pointTool.position}
+        editPosition={pointTool.editPosition}
         mode={mode}
         campusBoundary={campusBoundary}
         isOverviewZoom={isOverviewZoom}

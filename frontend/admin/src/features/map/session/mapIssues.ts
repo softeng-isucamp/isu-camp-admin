@@ -60,35 +60,104 @@ export interface MapIssueSources {
   pathwayCrossings: PathwayCrossing[];
 }
 
-const groupOrder = (kind: MapIssueKind) => MAP_ISSUE_GROUPS.findIndex((group) => group.kind === kind);
+const pathwayOutsidePoint = (
+  source: RouteNode | undefined,
+  pathPoints: MapPoint[],
+  destination: RouteNode | undefined,
+  boundary: MapPoint[],
+): MapPoint | null => {
+  const sourcePoint: MapPoint | null = source ? [source.lat, source.lng] : null;
+  const destPoint: MapPoint | null = destination ? [destination.lat, destination.lng] : null;
+  const firstPoint = sourcePoint ?? pathPoints[0] ?? destPoint;
+  if (!firstPoint) return null;
 
-/**
- * Every pathway crossing, every Building without an active Entrance, and every
- * object outside the campus boundary, from the current (session-overlaid) data.
- * Alerts come first, then by group, keeping data order within a group.
- */
-export function deriveMapIssues(
-  { buildings, locations, nodes, pathways, pathwayCrossings }: MapIssueSources,
-  campusBoundary: MapPoint[],
-  fixCrossing: (crossing: PathwayCrossing) => void,
-): MapIssue[] {
-  const issues: MapIssue[] = [];
+  if (sourcePoint && !pointOnCampus(sourcePoint, boundary)) return sourcePoint;
+
+  if (pathPoints.length === 0) {
+    if (destPoint && !pointOnCampus(destPoint, boundary)) return destPoint;
+    if (sourcePoint && destPoint && !geometryOnCampus([sourcePoint, destPoint], boundary)) {
+      return firstPoint;
+    }
+    return null;
+  }
+
+  if (!geometryOnCampus(pathPoints, boundary)) {
+    for (let i = 0; i < pathPoints.length; i += 1) {
+      if (!pointOnCampus(pathPoints[i], boundary)) return pathPoints[i];
+    }
+    if (destPoint && !pointOnCampus(destPoint, boundary)) return destPoint;
+    return firstPoint;
+  }
+
+  if (destPoint && !pointOnCampus(destPoint, boundary)) return destPoint;
+  if (sourcePoint && !geometryOnCampus([sourcePoint, pathPoints[0]], boundary)) return firstPoint;
+  if (destPoint && !geometryOnCampus([pathPoints[pathPoints.length - 1], destPoint], boundary)) return firstPoint;
+
+  return null;
+};
+
+const buildOutsideIssue = (
+  id: string,
+  title: string,
+  detail: string,
+  point: MapPoint,
+  selection: MapSelection,
+  identifier?: string | null,
+): MapIssue => ({
+  id: `outside-boundary:${id}`,
+  kind: "outside-boundary",
+  title,
+  identifier,
+  detail,
+  point,
+  selection,
+});
+
+const buildPathwayById = (pathways: Pathway[]) => {
   const pathwayById = new Map<string, Pathway>();
   for (const item of pathways) pathwayById.set(item.id, item);
+  return pathwayById;
+};
+
+const buildNodeById = (nodes: RouteNode[]) => {
   const nodeById = new Map<string, RouteNode>();
+  for (const node of nodes) nodeById.set(node.id, node);
+  return nodeById;
+};
+
+const buildActiveEntrancePlaceIds = (nodes: RouteNode[]) => {
   const activeEntrancePlaceIds = new Set<string>();
   for (const node of nodes) {
-    nodeById.set(node.id, node);
     if (node.nodeType === "Entrance" && node.status !== "Inactive" && node.associatedPlaceId) {
       activeEntrancePlaceIds.add(node.associatedPlaceId);
     }
   }
+  return activeEntrancePlaceIds;
+};
+
+const buildPlaceIndexes = (locations: Location[]) => {
+  const placeById = new Map<string, Location>();
+  const placeByName = new Map<string, Location>();
+  for (const loc of locations) {
+    if (loc.type === "Place") {
+      if (!placeById.has(loc.id)) placeById.set(loc.id, loc);
+      if (!placeByName.has(loc.name)) placeByName.set(loc.name, loc);
+    }
+  }
+  return { placeById, placeByName };
+};
+
+const deriveCrossingIssues = (
+  pathwayCrossings: PathwayCrossing[],
+  pathwayById: Map<string, Pathway>,
+  fixCrossing: (crossing: PathwayCrossing) => void,
+): MapIssue[] => {
+  const issues: MapIssue[] = [];
   const pathwayName = (id: string) => {
     const found = pathwayById.get(id);
     return found?.name || found?.id || id;
   };
-
-  pathwayCrossings.forEach((crossing) => {
+  for (const crossing of pathwayCrossings) {
     const { latitude, longitude } = crossing.point;
     const title = `${pathwayName(crossing.pathwayAId)} × ${pathwayName(crossing.pathwayBId)}`;
     issues.push({
@@ -104,66 +173,133 @@ export function deriveMapIssues(
         onClick: () => fixCrossing(crossing),
       },
     });
-  });
-
-  const placeById = new Map<string, Location>();
-  const placeByName = new Map<string, Location>();
-  for (const loc of locations) {
-    if (loc.type === "Place") {
-      if (!placeById.has(loc.id)) placeById.set(loc.id, loc);
-      if (!placeByName.has(loc.name)) placeByName.set(loc.name, loc);
-    }
   }
-  const hasActiveEntrance = (building: Building) => {
-    if (activeEntrancePlaceIds.has(building.id)) return true;
+  return issues;
+};
+
+const deriveNoEntranceIssues = (
+  buildings: Building[],
+  placeById: Map<string, Location>,
+  placeByName: Map<string, Location>,
+  activeEntrancePlaceIds: Set<string>,
+): MapIssue[] => {
+  const issues: MapIssue[] = [];
+  for (const building of buildings) {
+    if (building.status === "Inactive" || building.points.length < 3) continue;
+    if (activeEntrancePlaceIds.has(building.id)) continue;
     const place = placeById.get(building.id) ?? placeByName.get(building.name);
-    return place ? activeEntrancePlaceIds.has(place.id) : false;
-  };
-
-  buildings
-    .filter((building) => building.status !== "Inactive" && building.points.length >= 3)
-    .filter((building) => !hasActiveEntrance(building))
-    .forEach((building) => {
-      issues.push({
-        id: `no-entrance:${building.id}`,
-        kind: "no-entrance",
-        title: building.name,
-        identifier: buildingIdentifier(building),
-        detail: "0 entrance nodes",
-        point: polygonFeatureAnchor(building.points),
-        selection: { type: "building", id: building.id },
-      });
+    if (place && activeEntrancePlaceIds.has(place.id)) continue;
+    issues.push({
+      id: `no-entrance:${building.id}`,
+      kind: "no-entrance",
+      title: building.name,
+      identifier: buildingIdentifier(building),
+      detail: "0 entrance nodes",
+      point: polygonFeatureAnchor(building.points),
+      selection: { type: "building", id: building.id },
     });
+  }
+  return issues;
+};
 
-  const addOutside = (id: string, title: string, detail: string, point: MapPoint, selection: MapSelection, identifier?: string | null) => {
-    issues.push({ id: `outside-boundary:${id}`, kind: "outside-boundary", title, identifier, detail, point, selection });
-  };
-  locations
-    .filter((item) => isPositionedLocation(item) && !pointOnCampus([item.lat, item.lng], campusBoundary))
-    .forEach((item) => addOutside(`location:${item.type}:${item.id}`, item.name, backendLocationType(item) ?? "Unclassified",
-      [item.lat as number, item.lng as number], locationSelection(item), buildingIdentifier(item)));
-  nodes
-    .filter((item) => !pointOnCampus([item.lat, item.lng], campusBoundary))
-    .forEach((item) => addOutside(`node:${item.id}`, item.name, "Route Node",
-      [item.lat, item.lng], { type: "node", id: item.id }));
-  pathways.forEach((item) => {
-    const source = nodeById.get(item.sourceNodeId);
-    const destination = nodeById.get(item.destinationNodeId);
-    const coordinates: MapPoint[] = [
-      ...(source ? [[source.lat, source.lng] as MapPoint] : []),
-      ...item.pathPoints,
-      ...(destination ? [[destination.lat, destination.lng] as MapPoint] : []),
-    ];
-    if (geometryOnCampus(coordinates, campusBoundary)) return;
-    const point = coordinates.find((coordinate) => !pointOnCampus(coordinate, campusBoundary)) ?? coordinates[0];
-    if (point) addOutside(`pathway:${item.id}`, item.name || item.id, "Pathway", point, { type: "pathway", id: item.id });
-  });
-  buildings
-    .filter((item) => item.points.length > 0 && !geometryOnCampus(item.points, campusBoundary))
-    .forEach((item) => addOutside(`building:${item.id}`, item.name, "Building",
-      polygonFeatureAnchor(item.points), { type: "building", id: item.id }, buildingIdentifier(item)));
+const deriveOutsideLocationIssues = (locations: Location[], campusBoundary: MapPoint[]): MapIssue[] => {
+  const issues: MapIssue[] = [];
+  for (const item of locations) {
+    if (!isPositionedLocation(item)) continue;
+    const point: MapPoint = [item.lat, item.lng];
+    if (pointOnCampus(point, campusBoundary)) continue;
+    issues.push(buildOutsideIssue(
+      `location:${item.type}:${item.id}`,
+      item.name,
+      backendLocationType(item) ?? "Unclassified",
+      point,
+      locationSelection(item),
+      buildingIdentifier(item),
+    ));
+  }
+  return issues;
+};
 
-  return issues.sort((a, b) => groupOrder(a.kind) - groupOrder(b.kind));
+const deriveOutsideNodeIssues = (nodes: RouteNode[], campusBoundary: MapPoint[]): MapIssue[] => {
+  const issues: MapIssue[] = [];
+  for (const item of nodes) {
+    const point: MapPoint = [item.lat, item.lng];
+    if (pointOnCampus(point, campusBoundary)) continue;
+    issues.push(buildOutsideIssue(
+      `node:${item.id}`,
+      item.name,
+      "Route Node",
+      point,
+      { type: "node", id: item.id },
+    ));
+  }
+  return issues;
+};
+
+const deriveOutsidePathwayIssues = (
+  pathways: Pathway[],
+  nodeById: Map<string, RouteNode>,
+  campusBoundary: MapPoint[],
+): MapIssue[] => {
+  const issues: MapIssue[] = [];
+  for (const item of pathways) {
+    const point = pathwayOutsidePoint(
+      nodeById.get(item.sourceNodeId),
+      item.pathPoints,
+      nodeById.get(item.destinationNodeId),
+      campusBoundary,
+    );
+    if (!point) continue;
+    issues.push(buildOutsideIssue(
+      `pathway:${item.id}`,
+      item.name || item.id,
+      "Pathway",
+      point,
+      { type: "pathway", id: item.id },
+    ));
+  }
+  return issues;
+};
+
+const deriveOutsideBuildingIssues = (buildings: Building[], campusBoundary: MapPoint[]): MapIssue[] => {
+  const issues: MapIssue[] = [];
+  for (const item of buildings) {
+    if (item.points.length === 0 || geometryOnCampus(item.points, campusBoundary)) continue;
+    issues.push(buildOutsideIssue(
+      `building:${item.id}`,
+      item.name,
+      "Building",
+      polygonFeatureAnchor(item.points),
+      { type: "building", id: item.id },
+      buildingIdentifier(item),
+    ));
+  }
+  return issues;
+};
+
+/**
+ * Every pathway crossing, every Building without an active Entrance, and every
+ * object outside the campus boundary, from the current (session-overlaid) data.
+ * Alerts come first, then by group, keeping data order within a group.
+ */
+export function deriveMapIssues(
+  { buildings, locations, nodes, pathways, pathwayCrossings }: MapIssueSources,
+  campusBoundary: MapPoint[],
+  fixCrossing: (crossing: PathwayCrossing) => void,
+): MapIssue[] {
+  const pathwayById = buildPathwayById(pathways);
+  const nodeById = buildNodeById(nodes);
+  const activeEntrancePlaceIds = buildActiveEntrancePlaceIds(nodes);
+  const { placeById, placeByName } = buildPlaceIndexes(locations);
+
+  return [
+    ...deriveCrossingIssues(pathwayCrossings, pathwayById, fixCrossing),
+    ...deriveNoEntranceIssues(buildings, placeById, placeByName, activeEntrancePlaceIds),
+    ...deriveOutsideLocationIssues(locations, campusBoundary),
+    ...deriveOutsideNodeIssues(nodes, campusBoundary),
+    ...deriveOutsidePathwayIssues(pathways, nodeById, campusBoundary),
+    ...deriveOutsideBuildingIssues(buildings, campusBoundary),
+  ];
 }
 
 export interface MapIssueFocus {
@@ -188,13 +324,47 @@ export function useMapIssues(
   // The editor recreates its handler every render; the ref keeps the derived issues memoized.
   const latestFixCrossing = useRef(fixCrossing);
   latestFixCrossing.current = fixCrossing;
+
+  const pathwayById = useMemo(() => buildPathwayById(pathways), [pathways]);
+  const nodeById = useMemo(() => buildNodeById(nodes), [nodes]);
+  const activeEntrancePlaceIds = useMemo(() => buildActiveEntrancePlaceIds(nodes), [nodes]);
+  const { placeById, placeByName } = useMemo(() => buildPlaceIndexes(locations), [locations]);
+
+  const crossings = useMemo(
+    () => deriveCrossingIssues(pathwayCrossings, pathwayById, (crossing) => latestFixCrossing.current(crossing)),
+    [pathwayCrossings, pathwayById],
+  );
+  const noEntrance = useMemo(
+    () => deriveNoEntranceIssues(buildings, placeById, placeByName, activeEntrancePlaceIds),
+    [buildings, placeById, placeByName, activeEntrancePlaceIds],
+  );
+  const outsideLocations = useMemo(
+    () => deriveOutsideLocationIssues(locations, campusBoundary),
+    [locations, campusBoundary],
+  );
+  const outsideNodes = useMemo(
+    () => deriveOutsideNodeIssues(nodes, campusBoundary),
+    [nodes, campusBoundary],
+  );
+  const outsidePathways = useMemo(
+    () => deriveOutsidePathwayIssues(pathways, nodeById, campusBoundary),
+    [pathways, nodeById, campusBoundary],
+  );
+  const outsideBuildings = useMemo(
+    () => deriveOutsideBuildingIssues(buildings, campusBoundary),
+    [buildings, campusBoundary],
+  );
+
   const issues = useMemo(
-    () => deriveMapIssues(
-      { buildings, locations, nodes, pathways, pathwayCrossings },
-      campusBoundary,
-      (crossing) => latestFixCrossing.current(crossing),
-    ),
-    [buildings, locations, nodes, pathways, pathwayCrossings, campusBoundary],
+    () => [
+      ...crossings,
+      ...noEntrance,
+      ...outsideLocations,
+      ...outsideNodes,
+      ...outsidePathways,
+      ...outsideBuildings,
+    ],
+    [crossings, noEntrance, outsideLocations, outsideNodes, outsidePathways, outsideBuildings],
   );
   const [activeIssueId, setActiveIssueId] = useState<string | null>(null);
 

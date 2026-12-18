@@ -25,56 +25,493 @@ export const echagueCampusBoundary: MapPoint[] = [
 export const campusBoundaryPaddingMeters = 100;
 const metersPerDegree = 111_320;
 
+const orientation = (
+  pLat: number,
+  pLng: number,
+  qLat: number,
+  qLng: number,
+  rLat: number,
+  rLng: number,
+): number => (qLat - pLat) * (rLng - pLng) - (qLng - pLng) * (rLat - pLat);
+
+const onSegment = (
+  pLat: number,
+  pLng: number,
+  qLat: number,
+  qLng: number,
+  rLat: number,
+  rLng: number,
+): boolean =>
+  (pLat < rLat ? pLat : rLat) <= qLat
+  && qLat <= (pLat > rLat ? pLat : rLat)
+  && (pLng < rLng ? pLng : rLng) <= qLng
+  && qLng <= (pLng > rLng ? pLng : rLng);
+
+function segmentsIntersectFlat(
+  aLat: number,
+  aLng: number,
+  bLat: number,
+  bLng: number,
+  cLat: number,
+  cLng: number,
+  dLat: number,
+  dLng: number,
+): boolean {
+  const first = orientation(aLat, aLng, bLat, bLng, cLat, cLng);
+  const second = orientation(aLat, aLng, bLat, bLng, dLat, dLng);
+  const third = orientation(cLat, cLng, dLat, dLng, aLat, aLng);
+  const fourth = orientation(cLat, cLng, dLat, dLng, bLat, bLng);
+  return (first * second < 0 && third * fourth < 0)
+    || (first === 0 && onSegment(aLat, aLng, cLat, cLng, bLat, bLng))
+    || (second === 0 && onSegment(aLat, aLng, dLat, dLng, bLat, bLng))
+    || (third === 0 && onSegment(cLat, cLng, aLat, aLng, dLat, dLng))
+    || (fourth === 0 && onSegment(cLat, cLng, bLat, bLng, dLat, dLng));
+}
+
+function pointToSegmentDistSq(
+  pLat: number,
+  pLng: number,
+  aLat: number,
+  aLng: number,
+  bLat: number,
+  bLng: number,
+): number {
+  const dLat = bLat - aLat;
+  const dLng = bLng - aLng;
+  const lenSq = dLat * dLat + dLng * dLng;
+  if (lenSq === 0) {
+    const eLat = pLat - aLat;
+    const eLng = pLng - aLng;
+    return eLat * eLat + eLng * eLng;
+  }
+  let t = ((pLat - aLat) * dLat + (pLng - aLng) * dLng) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const eLat = pLat - (aLat + t * dLat);
+  const eLng = pLng - (aLng + t * dLng);
+  return eLat * eLat + eLng * eLng;
+}
+
+function segmentIntersectsClosedRect(
+  aLat: number,
+  aLng: number,
+  bLat: number,
+  bLng: number,
+  minLat: number,
+  maxLat: number,
+  minLng: number,
+  maxLng: number,
+): boolean {
+  // Fast AABB rejection.
+  if (
+    (aLat < minLat && bLat < minLat)
+    || (aLat > maxLat && bLat > maxLat)
+    || (aLng < minLng && bLng < minLng)
+    || (aLng > maxLng && bLng > maxLng)
+  ) {
+    return false;
+  }
+  // Endpoint inside or on the closed rectangle.
+  if (
+    (aLat >= minLat && aLat <= maxLat && aLng >= minLng && aLng <= maxLng)
+    || (bLat >= minLat && bLat <= maxLat && bLng >= minLng && bLng <= maxLng)
+  ) {
+    return true;
+  }
+  // Crossing any of the 4 rectangle edges.
+  return segmentsIntersectFlat(aLat, aLng, bLat, bLng, minLat, minLng, minLat, maxLng)
+    || segmentsIntersectFlat(aLat, aLng, bLat, bLng, minLat, maxLng, maxLat, maxLng)
+    || segmentsIntersectFlat(aLat, aLng, bLat, bLng, maxLat, maxLng, maxLat, minLng)
+    || segmentsIntersectFlat(aLat, aLng, bLat, bLng, maxLat, minLng, minLat, minLng);
+}
+
+interface PreparedBoundary {
+  /** Flat edge buffer: [lat1, lng1, lat2, lng2] per edge. */
+  edges: Float64Array;
+  edgeCount: number;
+  minLat: number;
+  maxLat: number;
+  minLng: number;
+  maxLng: number;
+  meanLat: number;
+  /**
+   * Verified axis-aligned rectangle strictly inside the polygon with NO boundary
+   * edges touching, crossing, or lying inside it. Invalidated (hasSafeRect=false)
+   * when no interior rectangle exists.
+   */
+  hasSafeRect: boolean;
+  safeMinLat: number;
+  safeMaxLat: number;
+  safeMinLng: number;
+  safeMaxLng: number;
+}
+
+const preparedBoundaryCache = new WeakMap<MapPoint[], PreparedBoundary>();
+
+function rectIsClearOfEdges(
+  edges: Float64Array,
+  minLat: number,
+  maxLat: number,
+  minLng: number,
+  maxLng: number,
+): boolean {
+  for (let i = 0; i < edges.length; i += 4) {
+    if (segmentIntersectsClosedRect(
+      edges[i], edges[i + 1], edges[i + 2], edges[i + 3],
+      minLat, maxLat, minLng, maxLng,
+    )) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function pointInFlatEdges(lat: number, lng: number, edges: Float64Array): boolean {
+  let inside = false;
+  for (let i = 0; i < edges.length; i += 4) {
+    const aLat = edges[i];
+    const aLng = edges[i + 1];
+    const bLat = edges[i + 2];
+    const bLng = edges[i + 3];
+    if (
+      (aLng > lng) !== (bLng > lng)
+      && lat < ((bLat - aLat) * (lng - aLng)) / (bLng - aLng) + aLat
+    ) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function computeSafeInteriorRect(
+  edges: Float64Array,
+  minLat: number,
+  maxLat: number,
+  minLng: number,
+  maxLng: number,
+): { hasSafeRect: boolean; safeMinLat: number; safeMaxLat: number; safeMinLng: number; safeMaxLng: number } {
+  const height = maxLat - minLat;
+  const width = maxLng - minLng;
+  if (edges.length < 12 || height <= 0 || width <= 0) {
+    return { hasSafeRect: false, safeMinLat: Infinity, safeMaxLat: -Infinity, safeMinLng: Infinity, safeMaxLng: -Infinity };
+  }
+
+  // Sample a 12x12 interior grid to find a well-centered interior seed point.
+  const steps = 12;
+  let bestLat = 0;
+  let bestLng = 0;
+  let bestDistSq = 0;
+  for (let r = 1; r < steps; r += 1) {
+    const lat = minLat + (height * r) / steps;
+    for (let c = 1; c < steps; c += 1) {
+      const lng = minLng + (width * c) / steps;
+      if (!pointInFlatEdges(lat, lng, edges)) continue;
+      let minDistSq = Infinity;
+      for (let i = 0; i < edges.length; i += 4) {
+        const dSq = pointToSegmentDistSq(lat, lng, edges[i], edges[i + 1], edges[i + 2], edges[i + 3]);
+        if (dSq < minDistSq) minDistSq = dSq;
+        if (minDistSq <= bestDistSq) break;
+      }
+      if (minDistSq > bestDistSq) {
+        bestDistSq = minDistSq;
+        bestLat = lat;
+        bestLng = lng;
+      }
+    }
+  }
+
+  if (bestDistSq <= 0) {
+    return { hasSafeRect: false, safeMinLat: Infinity, safeMaxLat: -Infinity, safeMinLng: Infinity, safeMaxLng: -Infinity };
+  }
+
+  // Start from a conservative square strictly inside the cleared Euclidean disk.
+  const halfSide = Math.sqrt(bestDistSq) * Math.SQRT1_2 * 0.99;
+  let safeMinLat = bestLat - halfSide;
+  let safeMaxLat = bestLat + halfSide;
+  let safeMinLng = bestLng - halfSide;
+  let safeMaxLng = bestLng + halfSide;
+
+  if (!rectIsClearOfEdges(edges, safeMinLat, safeMaxLat, safeMinLng, safeMaxLng)) {
+    return { hasSafeRect: false, safeMinLat: Infinity, safeMaxLat: -Infinity, safeMinLng: Infinity, safeMaxLng: -Infinity };
+  }
+
+  // Expand each side toward the outer AABB via binary search while keeping zero edge intersections.
+  const expandIterations = 8;
+  let lo = safeMinLat;
+  let hi = minLat;
+  for (let i = 0; i < expandIterations; i += 1) {
+    const mid = (lo + hi) * 0.5;
+    if (rectIsClearOfEdges(edges, mid, safeMaxLat, safeMinLng, safeMaxLng)) lo = mid;
+    else hi = mid;
+  }
+  safeMinLat = lo;
+
+  lo = safeMaxLat;
+  hi = maxLat;
+  for (let i = 0; i < expandIterations; i += 1) {
+    const mid = (lo + hi) * 0.5;
+    if (rectIsClearOfEdges(edges, safeMinLat, mid, safeMinLng, safeMaxLng)) lo = mid;
+    else hi = mid;
+  }
+  safeMaxLat = lo;
+
+  lo = safeMinLng;
+  hi = minLng;
+  for (let i = 0; i < expandIterations; i += 1) {
+    const mid = (lo + hi) * 0.5;
+    if (rectIsClearOfEdges(edges, safeMinLat, safeMaxLat, mid, safeMaxLng)) lo = mid;
+    else hi = mid;
+  }
+  safeMinLng = lo;
+
+  lo = safeMaxLng;
+  hi = maxLng;
+  for (let i = 0; i < expandIterations; i += 1) {
+    const mid = (lo + hi) * 0.5;
+    if (rectIsClearOfEdges(edges, safeMinLat, safeMaxLat, safeMinLng, mid)) lo = mid;
+    else hi = mid;
+  }
+  safeMaxLng = lo;
+
+  // Shrink slightly away from edges for floating-point safety and re-verify strictly.
+  const epsLat = (safeMaxLat - safeMinLat) * 1e-4;
+  const epsLng = (safeMaxLng - safeMinLng) * 1e-4;
+  safeMinLat += epsLat;
+  safeMaxLat -= epsLat;
+  safeMinLng += epsLng;
+  safeMaxLng -= epsLng;
+
+  const valid = safeMinLat < safeMaxLat
+    && safeMinLng < safeMaxLng
+    && pointInFlatEdges((safeMinLat + safeMaxLat) * 0.5, (safeMinLng + safeMaxLng) * 0.5, edges)
+    && rectIsClearOfEdges(edges, safeMinLat, safeMaxLat, safeMinLng, safeMaxLng);
+
+  return valid
+    ? { hasSafeRect: true, safeMinLat, safeMaxLat, safeMinLng, safeMaxLng }
+    : { hasSafeRect: false, safeMinLat: Infinity, safeMaxLat: -Infinity, safeMinLng: Infinity, safeMaxLng: -Infinity };
+}
+
+function getPreparedBoundary(boundary: MapPoint[]): PreparedBoundary {
+  const cached = preparedBoundaryCache.get(boundary);
+  if (cached) return cached;
+
+  const n = boundary.length;
+  const edges = new Float64Array(n * 4);
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  let latSum = 0;
+
+  for (let i = 0; i < n; i += 1) {
+    const a = boundary[i];
+    const b = boundary[(i + 1) % n];
+    const aLat = a[0];
+    const aLng = a[1];
+    const offset = i * 4;
+    edges[offset] = aLat;
+    edges[offset + 1] = aLng;
+    edges[offset + 2] = b[0];
+    edges[offset + 3] = b[1];
+    if (aLat < minLat) minLat = aLat;
+    if (aLat > maxLat) maxLat = aLat;
+    if (aLng < minLng) minLng = aLng;
+    if (aLng > maxLng) maxLng = aLng;
+    latSum += aLat;
+  }
+
+  const safe = computeSafeInteriorRect(edges, minLat, maxLat, minLng, maxLng);
+  const prepared: PreparedBoundary = {
+    edges,
+    edgeCount: n,
+    minLat,
+    maxLat,
+    minLng,
+    maxLng,
+    meanLat: n > 0 ? latSum / n : 0,
+    ...safe,
+  };
+  preparedBoundaryCache.set(boundary, prepared);
+  return prepared;
+}
+
 export function pointInPolygon(point: MapPoint, polygon: MapPoint[]): boolean {
   let inside = false;
+  const pointLat = point[0];
+  const pointLng = point[1];
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const [lat, lng] = polygon[i];
-    const [previousLat, previousLng] = polygon[j];
+    const lat = polygon[i][0];
+    const lng = polygon[i][1];
+    const previousLat = polygon[j][0];
+    const previousLng = polygon[j][1];
     const intersects =
-      lng > point[1] !== previousLng > point[1] &&
-      point[0] < ((previousLat - lat) * (point[1] - lng)) / (previousLng - lng) + lat;
+      lng > pointLng !== previousLng > pointLng &&
+      pointLat < ((previousLat - lat) * (pointLng - lng)) / (previousLng - lng) + lat;
     if (intersects) inside = !inside;
   }
   return inside;
 }
 
 export function pointOnCampus(point: MapPoint, boundary: MapPoint[]): boolean {
-  return pointInPolygon(point, boundary);
+  const prepared = getPreparedBoundary(boundary);
+  const lat = point[0];
+  const lng = point[1];
+  if (lat < prepared.minLat || lat > prepared.maxLat || lng < prepared.minLng || lng > prepared.maxLng) {
+    return false;
+  }
+  if (
+    prepared.hasSafeRect
+    && lat > prepared.safeMinLat
+    && lat < prepared.safeMaxLat
+    && lng > prepared.safeMinLng
+    && lng < prepared.safeMaxLng
+  ) {
+    return true;
+  }
+  return pointInFlatEdges(lat, lng, prepared.edges);
 }
 
-function segmentsIntersect(a: MapPoint, b: MapPoint, c: MapPoint, d: MapPoint): boolean {
-  const orientation = (p: MapPoint, q: MapPoint, r: MapPoint) =>
-    (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-  const onSegment = (p: MapPoint, q: MapPoint, r: MapPoint) =>
-    Math.min(p[0], r[0]) <= q[0] && q[0] <= Math.max(p[0], r[0]) &&
-    Math.min(p[1], r[1]) <= q[1] && q[1] <= Math.max(p[1], r[1]);
-  const first = orientation(a, b, c);
-  const second = orientation(a, b, d);
-  const third = orientation(c, d, a);
-  const fourth = orientation(c, d, b);
-  return (first * second < 0 && third * fourth < 0) ||
-    (first === 0 && onSegment(a, c, b)) || (second === 0 && onSegment(a, d, b)) ||
-    (third === 0 && onSegment(c, a, d)) || (fourth === 0 && onSegment(c, b, d));
+function segmentCrossesEdges(
+  aLat: number,
+  aLng: number,
+  bLat: number,
+  bLng: number,
+  edges: Float64Array,
+): boolean {
+  const segMinLat = aLat < bLat ? aLat : bLat;
+  const segMaxLat = aLat > bLat ? aLat : bLat;
+  const segMinLng = aLng < bLng ? aLng : bLng;
+  const segMaxLng = aLng > bLng ? aLng : bLng;
+  for (let e = 0; e < edges.length; e += 4) {
+    const cLat = edges[e];
+    const cLng = edges[e + 1];
+    const dLat = edges[e + 2];
+    const dLng = edges[e + 3];
+    if (
+      (cLat < segMinLat && dLat < segMinLat)
+      || (cLat > segMaxLat && dLat > segMaxLat)
+      || (cLng < segMinLng && dLng < segMinLng)
+      || (cLng > segMaxLng && dLng > segMaxLng)
+    ) {
+      continue;
+    }
+    if (segmentsIntersectFlat(aLat, aLng, bLat, bLng, cLat, cLng, dLat, dLng)) return true;
+  }
+  return false;
 }
 
 export function geometryOnCampus(points: MapPoint[], boundary: MapPoint[]): boolean {
-  if (points.length === 0 || !points.every((point) => pointOnCampus(point, boundary))) return false;
-  const edges = boundary.map((point, index) => [point, boundary[(index + 1) % boundary.length]] as const);
-  return points.slice(1).every((point, index) =>
-    !edges.some(([start, end]) => segmentsIntersect(points[index], point, start, end)),
-  );
+  if (points.length === 0) return false;
+  const prepared = getPreparedBoundary(boundary);
+  const { edges, minLat, maxLat, minLng, maxLng, hasSafeRect, safeMinLat, safeMaxLat, safeMinLng, safeMaxLng } = prepared;
+
+  let allInSafeRect = hasSafeRect;
+  for (let i = 0; i < points.length; i += 1) {
+    const lat = points[i][0];
+    const lng = points[i][1];
+    if (lat < minLat || lat > maxLat || lng < minLng || lng > maxLng) return false;
+    if (hasSafeRect && lat > safeMinLat && lat < safeMaxLat && lng > safeMinLng && lng < safeMaxLng) {
+      continue;
+    }
+    allInSafeRect = false;
+    if (!pointInFlatEdges(lat, lng, edges)) return false;
+  }
+
+  // Safe interior rectangle is convex and disjoint from all boundary edges, so
+  // every segment between points strictly inside it is strictly inside the campus.
+  if (allInSafeRect) return true;
+
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const aLat = points[i][0];
+    const aLng = points[i][1];
+    const bLat = points[i + 1][0];
+    const bLng = points[i + 1][1];
+    if (
+      hasSafeRect
+      && aLat > safeMinLat && aLat < safeMaxLat && aLng > safeMinLng && aLng < safeMaxLng
+      && bLat > safeMinLat && bLat < safeMaxLat && bLng > safeMinLng && bLng < safeMaxLng
+    ) {
+      continue;
+    }
+    if (segmentCrossesEdges(aLat, aLng, bLat, bLng, edges)) return false;
+  }
+  return true;
+}
+
+/**
+ * Zero-allocation check verifying that a pathway's endpoints, intermediate pathPoints,
+ * and connecting segments all stay inside the campus boundary.
+ */
+export function pathwayOnCampus(
+  source: MapPoint,
+  pathPoints: readonly MapPoint[],
+  destination: MapPoint,
+  boundary: MapPoint[],
+): boolean {
+  const prepared = getPreparedBoundary(boundary);
+  const { edges, minLat, maxLat, minLng, maxLng, hasSafeRect, safeMinLat, safeMaxLat, safeMinLng, safeMaxLng } = prepared;
+
+  const sLat = source[0];
+  const sLng = source[1];
+  if (sLat < minLat || sLat > maxLat || sLng < minLng || sLng > maxLng) return false;
+  const sInSafe = hasSafeRect && sLat > safeMinLat && sLat < safeMaxLat && sLng > safeMinLng && sLng < safeMaxLng;
+  if (!sInSafe && !pointInFlatEdges(sLat, sLng, edges)) return false;
+
+  const pathLen = pathPoints.length;
+  let allInSafeRect = sInSafe;
+  for (let i = 0; i < pathLen; i += 1) {
+    const p = pathPoints[i];
+    const lat = p[0];
+    const lng = p[1];
+    if (lat < minLat || lat > maxLat || lng < minLng || lng > maxLng) return false;
+    if (hasSafeRect && lat > safeMinLat && lat < safeMaxLat && lng > safeMinLng && lng < safeMaxLng) {
+      continue;
+    }
+    allInSafeRect = false;
+    if (!pointInFlatEdges(lat, lng, edges)) return false;
+  }
+
+  const dLat = destination[0];
+  const dLng = destination[1];
+  if (dLat < minLat || dLat > maxLat || dLng < minLng || dLng > maxLng) return false;
+  const dInSafe = hasSafeRect && dLat > safeMinLat && dLat < safeMaxLat && dLng > safeMinLng && dLng < safeMaxLng;
+  if (!dInSafe) {
+    allInSafeRect = false;
+    if (!pointInFlatEdges(dLat, dLng, edges)) return false;
+  }
+
+  if (allInSafeRect) return true;
+
+  let prevLat = sLat;
+  let prevLng = sLng;
+  let prevInSafe = sInSafe;
+  for (let i = 0; i < pathLen; i += 1) {
+    const p = pathPoints[i];
+    const lat = p[0];
+    const lng = p[1];
+    const inSafe = hasSafeRect && lat > safeMinLat && lat < safeMaxLat && lng > safeMinLng && lng < safeMaxLng;
+    if (!(prevInSafe && inSafe) && segmentCrossesEdges(prevLat, prevLng, lat, lng, edges)) {
+      return false;
+    }
+    prevLat = lat;
+    prevLng = lng;
+    prevInSafe = inSafe;
+  }
+
+  if (!(prevInSafe && dInSafe) && segmentCrossesEdges(prevLat, prevLng, dLat, dLng, edges)) {
+    return false;
+  }
+  return true;
 }
 
 export function paddedCampusBounds(boundary: MapPoint[], paddingMeters = campusBoundaryPaddingMeters) {
-  const lats = boundary.map(([lat]) => lat);
-  const lngs = boundary.map(([, lng]) => lng);
-  const meanLat = lats.reduce((sum, lat) => sum + lat, 0) / lats.length;
+  const prepared = getPreparedBoundary(boundary);
   const latPadding = paddingMeters / metersPerDegree;
-  const lngPadding = paddingMeters / (metersPerDegree * Math.cos((meanLat * Math.PI) / 180));
+  const lngPadding = paddingMeters / (metersPerDegree * Math.cos((prepared.meanLat * Math.PI) / 180));
   return {
-    south: Math.min(...lats) - latPadding,
-    west: Math.min(...lngs) - lngPadding,
-    north: Math.max(...lats) + latPadding,
-    east: Math.max(...lngs) + lngPadding,
+    south: prepared.minLat - latPadding,
+    west: prepared.minLng - lngPadding,
+    north: prepared.maxLat + latPadding,
+    east: prepared.maxLng + lngPadding,
   };
 }
