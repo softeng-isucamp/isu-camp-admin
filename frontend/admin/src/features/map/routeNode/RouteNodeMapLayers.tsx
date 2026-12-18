@@ -3,7 +3,6 @@ import { Marker, Tooltip, useMap } from "react-leaflet";
 import L from "leaflet";
 import type { RouteNode } from "../../../types";
 import { pointOnCampus, type MapPoint } from "../campusBoundary";
-import { MAP_DANGER } from "../mapColors";
 import type { EditorMode } from "../types";
 import { createNodeIcon, tempIcon } from "../mapIcons";
 
@@ -11,21 +10,9 @@ const IS_TEST = import.meta.env.MODE === "test";
 const BATCHED_CANVAS_THRESHOLD = 150;
 const SUPPORTS_CANVAS = !IS_TEST && typeof HTMLCanvasElement !== "undefined";
 
-const ROUTE_NODE_COLORS = {
-  Entrance: "#005931",
-  Junction: "#2563eb",
-  "Access Point": "#d97706",
-  outsideBoundary: MAP_DANGER,
-} as const;
-
-type RouteNodeBucketColor = (typeof ROUTE_NODE_COLORS)[keyof typeof ROUTE_NODE_COLORS];
-
-const ROUTE_NODE_BUCKET_ORDER: readonly RouteNodeBucketColor[] = [
-  ROUTE_NODE_COLORS.Entrance,
-  ROUTE_NODE_COLORS.Junction,
-  ROUTE_NODE_COLORS["Access Point"],
-  ROUTE_NODE_COLORS.outsideBoundary,
-];
+// Match styles.css (.route-node-icon) and MapLegend.tsx (all Route Nodes blue with darker blue ring).
+const ROUTE_NODE_FILL = "#2563eb";
+const ROUTE_NODE_STROKE = "#1d4ed8";
 
 interface BatchedRouteNodePoint {
   id: string;
@@ -33,38 +20,40 @@ interface BatchedRouteNodePoint {
   lng: number;
 }
 
-type BatchedRouteNodeBuckets = Map<RouteNodeBucketColor, BatchedRouteNodePoint[]>;
-
 function createBatchedRouteNodesLayer(
-  initialBuckets: BatchedRouteNodeBuckets,
+  initialPoints: readonly BatchedRouteNodePoint[],
   initialExcludedSelectedId: string | null,
   initialExcludedMovingId: string | null,
 ) {
   class BatchedRouteNodesLeafletLayer extends L.Layer {
     private canvas: HTMLCanvasElement | null = null;
     private mapInstance: L.Map | null = null;
-    private buckets: BatchedRouteNodeBuckets = initialBuckets;
+    private points: readonly BatchedRouteNodePoint[] = initialPoints;
     private excludedSelectedId: string | null = initialExcludedSelectedId;
     private excludedMovingId: string | null = initialExcludedMovingId;
     private viewCenter: L.LatLng | null = null;
     private viewZoom: number | null = null;
+    private canvasOriginLayer: L.Point | null = null;
+    private canvasPadX = 0;
+    private canvasPadY = 0;
+    private rafId: number | null = null;
 
     update(
-      nextBuckets: BatchedRouteNodeBuckets,
+      nextPoints: readonly BatchedRouteNodePoint[],
       nextExcludedSelectedId: string | null,
       nextExcludedMovingId: string | null,
     ) {
       if (
-        this.buckets === nextBuckets
+        this.points === nextPoints
         && this.excludedSelectedId === nextExcludedSelectedId
         && this.excludedMovingId === nextExcludedMovingId
       ) {
         return;
       }
-      this.buckets = nextBuckets;
+      this.points = nextPoints;
       this.excludedSelectedId = nextExcludedSelectedId;
       this.excludedMovingId = nextExcludedMovingId;
-      this.redraw();
+      this.scheduleRedraw();
     }
 
     override onAdd(map: L.Map): this {
@@ -81,39 +70,68 @@ function createBatchedRouteNodesLayer(
       const pane = map.getPanes().markerPane;
       pane.insertBefore(canvas, pane.firstChild);
 
-      map.on("viewreset moveend zoomend resize", this.redraw, this);
+      map.on("viewreset moveend zoomend resize", this.scheduleRedraw, this);
+      map.on("zoom", this.handleZoom, this);
       map.on("zoomanim", this.handleZoomAnim, this);
       this.redraw();
       return this;
     }
 
     override onRemove(map: L.Map): this {
-      map.off("viewreset moveend zoomend resize", this.redraw, this);
+      if (this.rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+      map.off("viewreset moveend zoomend resize", this.scheduleRedraw, this);
+      map.off("zoom", this.handleZoom, this);
       map.off("zoomanim", this.handleZoomAnim, this);
       this.canvas?.remove();
       this.canvas = null;
       this.mapInstance = null;
       this.viewCenter = null;
       this.viewZoom = null;
+      this.canvasOriginLayer = null;
       return this;
     }
 
-    private handleZoomAnim = (event: L.ZoomAnimEvent) => {
+    private scheduleRedraw = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        this.redraw();
+        return;
+      }
+      if (this.rafId !== null) return;
+      this.rafId = requestAnimationFrame(() => {
+        this.rafId = null;
+        this.redraw();
+      });
+    };
+
+    private applyZoomTransform(center: L.LatLng, zoom: number) {
       const map = this.mapInstance;
       const canvas = this.canvas;
-      if (!map || !canvas || this.viewZoom === null || !this.viewCenter) return;
-      const scale = map.getZoomScale(event.zoom, this.viewZoom);
-      const position = L.DomUtil.getPosition(canvas);
+      if (!map || !canvas || this.viewZoom === null || !this.viewCenter || !this.canvasOriginLayer) return;
+      const scale = map.getZoomScale(zoom, this.viewZoom);
       const viewHalf = map.getSize().multiplyBy(0.5);
-      const currentCenterPoint = map.project(this.viewCenter, event.zoom);
-      const destCenterPoint = map.project(event.center, event.zoom);
+      const currentCenterPoint = map.project(this.viewCenter, zoom);
+      const destCenterPoint = map.project(center, zoom);
       const centerOffset = destCenterPoint.subtract(currentCenterPoint);
-      const topLeftOffset = viewHalf
-        .multiplyBy(-scale)
-        .add(position)
-        .add(viewHalf)
-        .subtract(centerOffset);
+      const centerInCanvasX = viewHalf.x + this.canvasPadX;
+      const centerInCanvasY = viewHalf.y + this.canvasPadY;
+      const topLeftOffset = L.point(
+        this.canvasOriginLayer.x + (1 - scale) * centerInCanvasX - centerOffset.x,
+        this.canvasOriginLayer.y + (1 - scale) * centerInCanvasY - centerOffset.y,
+      );
       L.DomUtil.setTransform(canvas, topLeftOffset, scale);
+    }
+
+    private handleZoom = () => {
+      const map = this.mapInstance;
+      if (!map) return;
+      this.applyZoomTransform(map.getCenter(), map.getZoom());
+    };
+
+    private handleZoomAnim = (event: L.ZoomAnimEvent) => {
+      this.applyZoomTransform(event.center, event.zoom);
     };
 
     private redraw = () => {
@@ -123,18 +141,26 @@ function createBatchedRouteNodesLayer(
       const size = map.getSize();
       if (size.x <= 0 || size.y <= 0) return;
 
-      const topLeftLayer = map.containerPointToLayerPoint([0, 0]);
+      const padX = Math.round(size.x * 0.25);
+      const padY = Math.round(size.y * 0.25);
+      const canvasWidth = size.x + padX * 2;
+      const canvasHeight = size.y + padY * 2;
+      this.canvasPadX = padX;
+      this.canvasPadY = padY;
+
+      const topLeftLayer = map.containerPointToLayerPoint([-padX, -padY]);
+      this.canvasOriginLayer = topLeftLayer;
       L.DomUtil.setPosition(canvas, topLeftLayer);
 
       const dpr = typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1;
-      const pixelWidth = Math.max(1, Math.round(size.x * dpr));
-      const pixelHeight = Math.max(1, Math.round(size.y * dpr));
+      const pixelWidth = Math.max(1, Math.round(canvasWidth * dpr));
+      const pixelHeight = Math.max(1, Math.round(canvasHeight * dpr));
       if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
         canvas.width = pixelWidth;
         canvas.height = pixelHeight;
       }
-      canvas.style.width = `${size.x}px`;
-      canvas.style.height = `${size.y}px`;
+      canvas.style.width = `${canvasWidth}px`;
+      canvas.style.height = `${canvasHeight}px`;
 
       const zoom = map.getZoom();
       this.viewCenter = map.getCenter();
@@ -143,56 +169,51 @@ function createBatchedRouteNodesLayer(
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, size.x, size.y);
+      ctx.clearRect(0, 0, canvasWidth, canvasHeight);
 
-      const origin = map.project(map.containerPointToLatLng([0, 0]), zoom);
+      const origin = map.project(map.containerPointToLatLng([-padX, -padY]), zoom);
       const originX = origin.x;
       const originY = origin.y;
 
       const bounds = map.getBounds();
-      const padLat = Math.max(0.0002, (bounds.getNorth() - bounds.getSouth()) * 0.05);
-      const padLng = Math.max(0.0002, (bounds.getEast() - bounds.getWest()) * 0.05);
+      const padLat = Math.max(0.0002, (bounds.getNorth() - bounds.getSouth()) * 0.3);
+      const padLng = Math.max(0.0002, (bounds.getEast() - bounds.getWest()) * 0.3);
       const south = bounds.getSouth() - padLat;
       const north = bounds.getNorth() + padLat;
       const west = bounds.getWest() - padLng;
       const east = bounds.getEast() + padLng;
 
       const radius = 7.5;
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 3;
-
       const excludedSelectedId = this.excludedSelectedId;
       const excludedMovingId = this.excludedMovingId;
+      const points = this.points;
 
-      for (let c = 0; c < ROUTE_NODE_BUCKET_ORDER.length; c += 1) {
-        const color = ROUTE_NODE_BUCKET_ORDER[c];
-        const points = this.buckets.get(color);
-        if (!points || points.length === 0) continue;
-        ctx.beginPath();
-        let drewAny = false;
-        for (let i = 0; i < points.length; i += 1) {
-          const point = points[i];
-          if (
-            (excludedSelectedId !== null && point.id === excludedSelectedId)
-            || (excludedMovingId !== null && point.id === excludedMovingId)
-          ) {
-            continue;
-          }
-          if (point.lat < south || point.lat > north || point.lng < west || point.lng > east) {
-            continue;
-          }
-          const projected = map.project([point.lat, point.lng], zoom);
-          const x = projected.x - originX;
-          const y = projected.y - originY;
-          ctx.moveTo(x + radius, y);
-          ctx.arc(x, y, radius, 0, Math.PI * 2);
-          drewAny = true;
+      ctx.beginPath();
+      let drewAny = false;
+      for (let i = 0; i < points.length; i += 1) {
+        const point = points[i];
+        if (
+          (excludedSelectedId !== null && point.id === excludedSelectedId)
+          || (excludedMovingId !== null && point.id === excludedMovingId)
+        ) {
+          continue;
         }
-        if (!drewAny) continue;
-        ctx.fillStyle = color;
-        ctx.fill();
-        ctx.stroke();
+        if (point.lat < south || point.lat > north || point.lng < west || point.lng > east) {
+          continue;
+        }
+        const projected = map.project([point.lat, point.lng], zoom);
+        const x = projected.x - originX;
+        const y = projected.y - originY;
+        ctx.moveTo(x + radius, y);
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        drewAny = true;
       }
+      if (!drewAny) return;
+      ctx.fillStyle = ROUTE_NODE_FILL;
+      ctx.fill();
+      ctx.strokeStyle = ROUTE_NODE_STROKE;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
     };
   }
 
@@ -200,25 +221,25 @@ function createBatchedRouteNodesLayer(
 }
 
 interface BatchedRouteNodesCanvasLayerProps {
-  buckets: BatchedRouteNodeBuckets;
+  points: readonly BatchedRouteNodePoint[];
   excludedSelectedId: string | null;
   excludedMovingId: string | null;
 }
 
 const BatchedRouteNodesCanvasLayer = memo(function BatchedRouteNodesCanvasLayer({
-  buckets,
+  points,
   excludedSelectedId,
   excludedMovingId,
 }: BatchedRouteNodesCanvasLayerProps) {
   const map = useMap();
   const layerRef = useRef<ReturnType<typeof createBatchedRouteNodesLayer> | null>(null);
-  const initialStateRef = useRef({ buckets, excludedSelectedId, excludedMovingId });
-  initialStateRef.current = { buckets, excludedSelectedId, excludedMovingId };
+  const initialStateRef = useRef({ points, excludedSelectedId, excludedMovingId });
+  initialStateRef.current = { points, excludedSelectedId, excludedMovingId };
 
   useEffect(() => {
     const initial = initialStateRef.current;
     const layer = createBatchedRouteNodesLayer(
-      initial.buckets,
+      initial.points,
       initial.excludedSelectedId,
       initial.excludedMovingId,
     );
@@ -231,8 +252,8 @@ const BatchedRouteNodesCanvasLayer = memo(function BatchedRouteNodesCanvasLayer(
   }, [map]);
 
   useEffect(() => {
-    layerRef.current?.update(buckets, excludedSelectedId, excludedMovingId);
-  }, [buckets, excludedSelectedId, excludedMovingId]);
+    layerRef.current?.update(points, excludedSelectedId, excludedMovingId);
+  }, [points, excludedSelectedId, excludedMovingId]);
 
   return null;
 });
@@ -357,24 +378,15 @@ export const RouteNodeMarkersLayer = memo(function RouteNodeMarkersLayer({
   const useBatchedCanvas = SUPPORTS_CANVAS && filteredNodes.length > BATCHED_CANVAS_THRESHOLD;
   const excludedMovingId = mode === "move" ? movingId : null;
 
-  const batchedBuckets = useMemo<BatchedRouteNodeBuckets>(() => {
-    const buckets: BatchedRouteNodeBuckets = new Map();
-    if (!useBatchedCanvas) return buckets;
+  const batchedPoints = useMemo<BatchedRouteNodePoint[]>(() => {
+    if (!useBatchedCanvas) return [];
+    const pts = new Array<BatchedRouteNodePoint>(filteredNodes.length);
     for (let i = 0; i < filteredNodes.length; i += 1) {
       const node = filteredNodes[i];
-      const onCampus = pointOnCampus([node.lat, node.lng], campusBoundary);
-      const color: RouteNodeBucketColor = !onCampus
-        ? ROUTE_NODE_COLORS.outsideBoundary
-        : ROUTE_NODE_COLORS[node.nodeType] ?? ROUTE_NODE_COLORS.Junction;
-      let list = buckets.get(color);
-      if (!list) {
-        list = [];
-        buckets.set(color, list);
-      }
-      list.push({ id: node.id, lat: node.lat, lng: node.lng });
+      pts[i] = { id: node.id, lat: node.lat, lng: node.lng };
     }
-    return buckets;
-  }, [useBatchedCanvas, filteredNodes, campusBoundary]);
+    return pts;
+  }, [useBatchedCanvas, filteredNodes]);
 
   if (useBatchedCanvas) {
     let selectedItem: ReactElement | null = null;
@@ -400,7 +412,7 @@ export const RouteNodeMarkersLayer = memo(function RouteNodeMarkersLayer({
       <>
         {!isOverviewZoom && (
           <BatchedRouteNodesCanvasLayer
-            buckets={batchedBuckets}
+            points={batchedPoints}
             excludedSelectedId={selectedNodeId}
             excludedMovingId={excludedMovingId}
           />

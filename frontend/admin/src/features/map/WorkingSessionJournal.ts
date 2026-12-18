@@ -108,6 +108,9 @@ const dropUnrestorableEntries = (session: StoredWorkingSession): StoredWorkingSe
 };
 
 export function createWorkingSessionJournal(storage: WorkingSessionStorage): WorkingSessionJournal {
+  // Invariant: WorkingSessionManager only appends to or replaces `pastOperations`
+  // (never mutates middle elements in place), so reference + length + boundary
+  // identity checks are sufficient to invalidate this cached JSON fragment.
   let cachedPastOps: {
     opsRef: WorkingOperation[];
     length: number;
@@ -154,6 +157,13 @@ export function createWorkingSessionJournal(storage: WorkingSessionStorage): Wor
     return `{"schemaVersion":${JSON.stringify(session.schemaVersion)},"snapshot":{"schemaVersion":${JSON.stringify(snapshot.schemaVersion)},"pastOperations":${pastOperationsJson},"activeDraft":${activeDraftJson},"suspendedDrafts":${suspendedDraftsJson},"savedCheckpointIndex":${savedCheckpointIndexJson}}}`;
   };
 
+  let quotaWarned = false;
+  const warnQuotaOnce = (err: unknown) => {
+    if (quotaWarned) return;
+    quotaWarned = true;
+    console.warn("Map Editor working session could not be persisted (storage quota exceeded).", err);
+  };
+
   return {
     load(key) {
       const raw = storage.getItem(storageKey(key));
@@ -170,9 +180,11 @@ export function createWorkingSessionJournal(storage: WorkingSessionStorage): Wor
         storage.setItem(storageKey(key), serializeSession(session));
       } catch (err) {
         if (err instanceof DOMException && (err.name === "QuotaExceededError" || err.code === 22)) {
+          warnQuotaOnce(err);
           return;
         }
         if (err && typeof err === "object" && "name" in err && (err as { name?: unknown }).name === "QuotaExceededError") {
+          warnQuotaOnce(err);
           return;
         }
         throw err;

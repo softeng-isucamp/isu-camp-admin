@@ -516,4 +516,44 @@ describe("Map Editor preview", () => {
       nodeType: "Access Point",
     })));
   });
+
+  it("keeps saved pathway edits when switching to a node and reselecting the pathway", async () => {
+    vi.mocked(services.map.pathways).mockResolvedValue([
+      { id: "path-1", name: "Active Walk", sourceNodeId: "node-a", destinationNodeId: "node-b", shade: "Unknown", type: "Walkway", direction: "Two-way", status: "Open", pathPoints: [] },
+    ]);
+    vi.mocked(services.map.updatePathway).mockImplementation(async (updated) => ({ ...updated }));
+    renderEditor();
+
+    fireEvent.change(await screen.findByPlaceholderText("Search campus places..."), { target: { value: "Active Walk" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Active Walk Pathway" }));
+
+    const inspector = await screen.findByRole("complementary", { name: "Active Walk object details" });
+    fireEvent.change(within(inspector).getByRole("textbox", { name: "Pathway name" }), { target: { value: "Renamed Walk" } });
+    fireEvent.click(within(inspector).getByRole("button", { name: "Update Pathway" }));
+    await waitFor(() => expect(services.map.updatePathway).toHaveBeenCalledWith(expect.objectContaining({
+      id: "path-1",
+      name: "Renamed Walk",
+    })));
+
+    // Switch selection to a route node, then reselect the pathway via search.
+    const nodeMarkers = screen.getAllByTestId("saved-map-marker").filter((el) =>
+      (el.getAttribute("data-icon-class") ?? "").includes("route-node-icon"),
+    );
+    fireEvent.click(nodeMarkers[0]);
+    const chooseNode = screen.queryByRole("button", { name: /Select .* Route Node/ });
+    if (chooseNode) fireEvent.click(chooseNode);
+
+    fireEvent.change(screen.getByPlaceholderText("Search campus places..."), { target: { value: "Renamed Walk" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Renamed Walk Pathway" }));
+
+    const reopened = await screen.findByRole("complementary", { name: "Renamed Walk object details" });
+    expect(within(reopened).getByRole("textbox", { name: "Pathway name" })).toHaveValue("Renamed Walk");
+    fireEvent.change(within(reopened).getByLabelText("Pathway type"), { target: { value: "Road" } });
+    fireEvent.click(within(reopened).getByRole("button", { name: "Update Pathway" }));
+    await waitFor(() => expect(services.map.updatePathway).toHaveBeenLastCalledWith(expect.objectContaining({
+      id: "path-1",
+      name: "Renamed Walk",
+      type: "Road",
+    })));
+  });
 });

@@ -833,10 +833,10 @@ export function findNearestRouteNode(
  */
 export function findSelectionCandidates(
   anchor: MapPoint,
-  collections: SelectionCandidatesInput
+  collections: SelectionCandidatesInput,
+  maxDistance: number = DEFAULT_MAX_DISTANCE,
 ): SelectionCandidate[] {
   const candidates: SelectionCandidate[] = [];
-  const maxDistance = DEFAULT_MAX_DISTANCE;
   const maxDistanceSq = maxDistance * maxDistance;
   const anchorLat = anchor[0];
   const anchorLng = anchor[1];

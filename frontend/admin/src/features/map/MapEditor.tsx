@@ -58,9 +58,12 @@ import { useLocationDetailsSave } from "./location/useLocationDetailsSave";
 import { activeToolForMode, enterToolMode, restoreToolMode } from "./session/toolModeTransitions";
 import { useDeleteConfirmation } from "./session/useDeleteConfirmation";
 import { useEscapeShortcut, usePointMoveKeys } from "./session/useMapKeyboard";
-import { findSelectionCandidates } from "./selectionCandidates";
+import { findNearestRouteNode, findSelectionCandidates } from "./selectionCandidates";
 
 const MAP_EDITOR_PROJECT_ID = "proj-echague";
+const BATCHED_CANVAS_THRESHOLD = 150;
+const SUPPORTS_BATCHED_CANVAS = import.meta.env.MODE !== "test" && typeof HTMLCanvasElement !== "undefined";
+const pixelToleranceDegrees = (zoom: number, px = 10) => (px * 360) / (256 * Math.pow(2, zoom));
 
 export function MapEditor() {
   const { session } = useAuth();
@@ -421,20 +424,31 @@ export function MapEditor() {
     setError,
   });
 
+  const applySelectionRef = useRef({
+    loadForSelection: pathway.loadForSelection,
+    loadNodeFrame: nodeFrame.load,
+    setPointPosition: pointTool.setPosition,
+  });
+  applySelectionRef.current = {
+    loadForSelection: pathway.loadForSelection,
+    loadNodeFrame: nodeFrame.load,
+    setPointPosition: pointTool.setPosition,
+  };
+
   const applySelection = useCallback((type: MapSelectionType, id: string) => {
     if (type === "pathway") {
-      const outcome = pathway.loadForSelection(id);
+      const outcome = applySelectionRef.current.loadForSelection(id);
       // Path mode makes the Pathway's points draggable, so selecting one only enters it for an admin who may edit.
       if (outcome) setMode(outcome === "edit" && canEdit ? "path" : "select");
     }
     if (type === "node") {
       const node = currentNodes.find((candidate) => candidate.id === id);
       if (node) {
-        nodeFrame.load(node);
+        applySelectionRef.current.loadNodeFrame(node);
       }
     }
-    pointTool.setPosition(null);
-  }, [currentNodes, canEdit]);
+    applySelectionRef.current.setPointPosition(null);
+  }, [currentNodes, currentPathways, canEdit]);
   const { popover: selectionPopover, clearPopover: clearSelectionPopover, selectObject, selectCanvasObject, selectCandidate } = useMapSelection(
     mode,
     setSelected,
@@ -471,23 +485,35 @@ export function MapEditor() {
 
   const onMapClick = async (point: [number, number]) => {
     if (indoor.handleMapClick(point)) return;
-    if (mode === "select") {
-      const candidates = findSelectionCandidates(point, {
-        locations: currentLocations,
-        nodes: currentNodes,
-        pathways: currentPathways,
-        buildings: currentBuildings,
-      });
-      if (candidates.length > 0) {
-        const top = candidates[0];
-        selectCanvasObject(
-          top.type === "location"
-            ? { type: "location", id: top.id, locationType: top.locationType }
-            : { type: top.type, id: top.id },
-          point,
-        );
-        return;
+    const nodesBatched = SUPPORTS_BATCHED_CANVAS && !isOverviewZoom && visible.nodes.length > BATCHED_CANVAS_THRESHOLD;
+    const pathwaysBatched = SUPPORTS_BATCHED_CANVAS && visible.pathways.length > BATCHED_CANVAS_THRESHOLD;
+    if (nodesBatched || pathwaysBatched) {
+      const hitRadius = pixelToleranceDegrees(currentMapZoom, 10);
+      if (nodesBatched) {
+        const hitNode = findNearestRouteNode(point, visible.nodes, hitRadius);
+        if (hitNode) {
+          if (mode === "path") {
+            handleRouteNodeClick(hitNode);
+          } else {
+            selectCanvasObject({ type: "node", id: hitNode.id }, point);
+          }
+          return;
+        }
       }
+      if (pathwaysBatched) {
+        const candidates = findSelectionCandidates(
+          point,
+          { locations: [], nodes: currentNodes, pathways: visible.pathways, buildings: [] },
+          hitRadius,
+        );
+        const pathwayHit = candidates.find((candidate) => candidate.type === "pathway");
+        if (pathwayHit) {
+          selectCanvasObject({ type: "pathway", id: pathwayHit.id }, point);
+          return;
+        }
+      }
+    }
+    if (mode === "select") {
       setSelected(null);
       clearSelectionPopover();
       return;
@@ -496,26 +522,6 @@ export function MapEditor() {
     if (isOverviewZoom) {
       setError("Zoom in to edit map geometry.");
       return;
-    }
-    if (mode === "path" && !editingPathId && visible.nodes.length > 150) {
-      const maxDistance = 0.00005;
-      const maxDistanceSq = maxDistance * maxDistance;
-      let nearestNode: RouteNode | null = null;
-      let nearestDistSq = maxDistanceSq;
-      for (const node of visible.nodes) {
-        const dLat = node.lat - point[0];
-        const dLng = node.lng - point[1];
-        if (dLat <= -maxDistance || dLat >= maxDistance || dLng <= -maxDistance || dLng >= maxDistance) continue;
-        const distSq = dLat * dLat + dLng * dLng;
-        if (distSq < nearestDistSq) {
-          nearestDistSq = distSq;
-          nearestNode = node;
-        }
-      }
-      if (nearestNode) {
-        handleRouteNodeClick(nearestNode);
-        return;
-      }
     }
     if (mode !== "move" && !pointOnCampus(point, campusBoundary)) {
       setError("New or modified geometry must stay inside the ISU Echague campus boundary.");

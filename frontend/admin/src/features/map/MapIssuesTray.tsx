@@ -136,7 +136,9 @@ export const MapIssuesTray = memo(function MapIssuesTray({ issues, activeIssueId
             {groups.map((group) => {
               const expanded = isExpanded(group);
               const alert = group.severity === "alert";
-              const limit = visibleCounts[group.kind] ?? INITIAL_VISIBLE_PER_GROUP;
+              const baseLimit = visibleCounts[group.kind] ?? INITIAL_VISIBLE_PER_GROUP;
+              const activeIndex = activeIssueId ? group.issues.findIndex((issue) => issue.id === activeIssueId) : -1;
+              const limit = activeIndex >= baseLimit ? activeIndex + 1 : baseLimit;
               const visibleIssues = group.issues.length > limit ? group.issues.slice(0, limit) : group.issues;
               const remainingCount = group.issues.length - visibleIssues.length;
               const nextBatch = Math.min(remainingCount, VISIBLE_BATCH_SIZE);

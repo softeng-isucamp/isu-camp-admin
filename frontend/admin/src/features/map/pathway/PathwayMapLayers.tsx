@@ -57,6 +57,10 @@ function createBatchedPathwaysLayer(
     private excludedEditingId: string | null = initialExcludedEditingId;
     private viewCenter: L.LatLng | null = null;
     private viewZoom: number | null = null;
+    private canvasOriginLayer: L.Point | null = null;
+    private canvasPadX = 0;
+    private canvasPadY = 0;
+    private rafId: number | null = null;
 
     update(
       nextBatches: BatchedPathwayBatch[],
@@ -73,7 +77,7 @@ function createBatchedPathwaysLayer(
       this.batches = nextBatches;
       this.excludedSelectedId = nextExcludedSelectedId;
       this.excludedEditingId = nextExcludedEditingId;
-      this.redraw();
+      this.scheduleRedraw();
     }
 
     override onAdd(map: L.Map): this {
@@ -87,41 +91,70 @@ function createBatchedPathwaysLayer(
       this.canvas = canvas;
 
       const pane = map.getPanes().overlayPane;
-      pane.insertBefore(canvas, pane.firstChild);
+      pane.appendChild(canvas);
 
-      map.on("viewreset moveend zoomend resize", this.redraw, this);
+      map.on("viewreset moveend zoomend resize", this.scheduleRedraw, this);
+      map.on("zoom", this.handleZoom, this);
       map.on("zoomanim", this.handleZoomAnim, this);
       this.redraw();
       return this;
     }
 
     override onRemove(map: L.Map): this {
-      map.off("viewreset moveend zoomend resize", this.redraw, this);
+      if (this.rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+      map.off("viewreset moveend zoomend resize", this.scheduleRedraw, this);
+      map.off("zoom", this.handleZoom, this);
       map.off("zoomanim", this.handleZoomAnim, this);
       this.canvas?.remove();
       this.canvas = null;
       this.mapInstance = null;
       this.viewCenter = null;
       this.viewZoom = null;
+      this.canvasOriginLayer = null;
       return this;
     }
 
-    private handleZoomAnim = (event: L.ZoomAnimEvent) => {
+    private scheduleRedraw = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        this.redraw();
+        return;
+      }
+      if (this.rafId !== null) return;
+      this.rafId = requestAnimationFrame(() => {
+        this.rafId = null;
+        this.redraw();
+      });
+    };
+
+    private applyZoomTransform(center: L.LatLng, zoom: number) {
       const map = this.mapInstance;
       const canvas = this.canvas;
-      if (!map || !canvas || this.viewZoom === null || !this.viewCenter) return;
-      const scale = map.getZoomScale(event.zoom, this.viewZoom);
-      const position = L.DomUtil.getPosition(canvas);
+      if (!map || !canvas || this.viewZoom === null || !this.viewCenter || !this.canvasOriginLayer) return;
+      const scale = map.getZoomScale(zoom, this.viewZoom);
       const viewHalf = map.getSize().multiplyBy(0.5);
-      const currentCenterPoint = map.project(this.viewCenter, event.zoom);
-      const destCenterPoint = map.project(event.center, event.zoom);
+      const currentCenterPoint = map.project(this.viewCenter, zoom);
+      const destCenterPoint = map.project(center, zoom);
       const centerOffset = destCenterPoint.subtract(currentCenterPoint);
-      const topLeftOffset = viewHalf
-        .multiplyBy(-scale)
-        .add(position)
-        .add(viewHalf)
-        .subtract(centerOffset);
+      const centerInCanvasX = viewHalf.x + this.canvasPadX;
+      const centerInCanvasY = viewHalf.y + this.canvasPadY;
+      const topLeftOffset = L.point(
+        this.canvasOriginLayer.x + (1 - scale) * centerInCanvasX - centerOffset.x,
+        this.canvasOriginLayer.y + (1 - scale) * centerInCanvasY - centerOffset.y,
+      );
       L.DomUtil.setTransform(canvas, topLeftOffset, scale);
+    }
+
+    private handleZoom = () => {
+      const map = this.mapInstance;
+      if (!map) return;
+      this.applyZoomTransform(map.getCenter(), map.getZoom());
+    };
+
+    private handleZoomAnim = (event: L.ZoomAnimEvent) => {
+      this.applyZoomTransform(event.center, event.zoom);
     };
 
     private redraw = () => {
@@ -131,18 +164,26 @@ function createBatchedPathwaysLayer(
       const size = map.getSize();
       if (size.x <= 0 || size.y <= 0) return;
 
-      const topLeftLayer = map.containerPointToLayerPoint([0, 0]);
+      const padX = Math.round(size.x * 0.25);
+      const padY = Math.round(size.y * 0.25);
+      const canvasWidth = size.x + padX * 2;
+      const canvasHeight = size.y + padY * 2;
+      this.canvasPadX = padX;
+      this.canvasPadY = padY;
+
+      const topLeftLayer = map.containerPointToLayerPoint([-padX, -padY]);
+      this.canvasOriginLayer = topLeftLayer;
       L.DomUtil.setPosition(canvas, topLeftLayer);
 
       const dpr = typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1;
-      const pixelWidth = Math.max(1, Math.round(size.x * dpr));
-      const pixelHeight = Math.max(1, Math.round(size.y * dpr));
+      const pixelWidth = Math.max(1, Math.round(canvasWidth * dpr));
+      const pixelHeight = Math.max(1, Math.round(canvasHeight * dpr));
       if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
         canvas.width = pixelWidth;
         canvas.height = pixelHeight;
       }
-      canvas.style.width = `${size.x}px`;
-      canvas.style.height = `${size.y}px`;
+      canvas.style.width = `${canvasWidth}px`;
+      canvas.style.height = `${canvasHeight}px`;
 
       const zoom = map.getZoom();
       this.viewCenter = map.getCenter();
@@ -151,15 +192,15 @@ function createBatchedPathwaysLayer(
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, size.x, size.y);
+      ctx.clearRect(0, 0, canvasWidth, canvasHeight);
 
-      const origin = map.project(map.containerPointToLatLng([0, 0]), zoom);
+      const origin = map.project(map.containerPointToLatLng([-padX, -padY]), zoom);
       const originX = origin.x;
       const originY = origin.y;
 
       const bounds = map.getBounds();
-      const padLat = Math.max(0.0005, (bounds.getNorth() - bounds.getSouth()) * 0.1);
-      const padLng = Math.max(0.0005, (bounds.getEast() - bounds.getWest()) * 0.1);
+      const padLat = Math.max(0.0005, (bounds.getNorth() - bounds.getSouth()) * 0.3);
+      const padLng = Math.max(0.0005, (bounds.getEast() - bounds.getWest()) * 0.3);
       const south = bounds.getSouth() - padLat;
       const north = bounds.getNorth() + padLat;
       const west = bounds.getWest() - padLng;

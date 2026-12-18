@@ -98,13 +98,11 @@ const LocationMarkerItem = memo(function LocationMarkerItem({
           <div className="text-[10px] text-red-600 font-semibold mt-0.5">Outside campus boundary</div>
         )}
       </Tooltip>}
-      {IS_TEST && (
-        <Popup>
-          <strong>{loc.name}</strong>
-          <br />
-          <small>{typeLabel} · {loc.code}</small>
-        </Popup>
-      )}
+      <Popup>
+        <strong>{loc.name}</strong>
+        <br />
+        <small>{typeLabel} · {loc.code}</small>
+      </Popup>
     </Marker>
   );
 });

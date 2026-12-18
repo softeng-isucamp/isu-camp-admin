@@ -279,19 +279,24 @@ export const isPointInBounds = (
   return lat >= south && lat <= north && lng >= west && lng <= east;
 };
 
-export const overlayChanges = <T extends { id: string }>(original: T[], changed: T[]): T[] => {
+export const overlayChanges = <T extends { id: string }>(
+  original: T[],
+  changed: T[],
+  getKey: (item: T) => string = (item) => item.id,
+): T[] => {
   if (changed.length === 0) return original;
   const changes = new Map<string, T>();
   for (let i = 0; i < changed.length; i += 1) {
-    changes.set(changed[i].id, changed[i]);
+    changes.set(getKey(changed[i]), changed[i]);
   }
   const result = new Array<T>(original.length);
   for (let i = 0; i < original.length; i += 1) {
     const item = original[i];
-    const replacement = changes.get(item.id);
+    const key = getKey(item);
+    const replacement = changes.get(key);
     if (replacement !== undefined) {
       result[i] = replacement;
-      changes.delete(item.id);
+      changes.delete(key);
     } else {
       result[i] = item;
     }

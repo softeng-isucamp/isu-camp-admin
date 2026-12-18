@@ -29,7 +29,10 @@ export function useSessionMapData(
   const directoryLocations = data?.locations ?? EMPTY_LOCATIONS;
   const directoryNodes = data?.nodes ?? EMPTY_NODES;
   const directoryBuildings = data?.buildings ?? EMPTY_BUILDINGS;
-  const currentLocations = useMemo(() => overlayChanges(directoryLocations, overlay.locations), [directoryLocations, overlay.locations]);
+  const currentLocations = useMemo(
+    () => overlayChanges(directoryLocations, overlay.locations, locationIdentityKey),
+    [directoryLocations, overlay.locations],
+  );
   const buildingContentLocations = useMemo(() => {
     if (
       locationDirectory === undefined
