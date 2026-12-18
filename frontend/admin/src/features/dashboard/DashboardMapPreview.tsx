@@ -1,8 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { MapContainer, Polygon, Polyline, TileLayer, ZoomControl } from "react-leaflet";
 import { Spinner } from "../../components/UI";
-import { campusCenter } from "../../services/mockData";
+import { campusCenter } from "../../lib/campusCenter";
 import { services } from "../../services/api";
 import type { Building, Pathway, RouteNode } from "../../types";
 import "leaflet/dist/leaflet.css";
@@ -18,6 +18,19 @@ const mapBounds: [[number, number], [number, number]] = [
   [16.732, 121.704],
 ];
 
+const BUILDING_PATH_OPTIONS = {
+  color: "#278b70",
+  fillColor: "#8fd1bd",
+  fillOpacity: 0.42,
+  weight: 1.5,
+} as const;
+
+const PATHWAY_PATH_OPTIONS = {
+  color: "#005931",
+  weight: 3,
+  opacity: 0.8,
+} as const;
+
 async function loadDashboardMap(): Promise<DashboardMapData> {
   const [buildings, pathways, nodes] = await Promise.all([
     services.map.buildings(),
@@ -28,12 +41,44 @@ async function loadDashboardMap(): Promise<DashboardMapData> {
 }
 
 export function DashboardMapPreview() {
+  const queryClient = useQueryClient();
   const [basemap, setBasemap] = useState<"map" | "satellite">("satellite");
   const { data, error, isLoading } = useQuery({
     queryKey: ["dashboard-map-preview"],
     queryFn: loadDashboardMap,
     staleTime: 30_000,
+    initialData: () => {
+      const cachedMap = queryClient.getQueryData<DashboardMapData>(["map"]);
+      return cachedMap ? { buildings: cachedMap.buildings, pathways: cachedMap.pathways, nodes: cachedMap.nodes } : undefined;
+    },
+    initialDataUpdatedAt: () => queryClient.getQueryState(["map"])?.dataUpdatedAt,
   });
+
+  const validBuildings = useMemo(
+    () => (data ? data.buildings.filter((building) => building.points.length >= 3) : []),
+    [data],
+  );
+
+  const pathwaySegments = useMemo(() => {
+    if (!data) return [];
+    const nodesById = new Map<string, RouteNode>();
+    for (const node of data.nodes) nodesById.set(node.id, node);
+    const segments: Array<{ id: string; positions: [number, number][] }> = [];
+    for (const pathway of data.pathways) {
+      const source = nodesById.get(pathway.sourceNodeId);
+      const destination = nodesById.get(pathway.destinationNodeId);
+      if (!source || !destination) continue;
+      segments.push({
+        id: pathway.id,
+        positions: [
+          [source.lat, source.lng],
+          ...pathway.pathPoints,
+          [destination.lat, destination.lng],
+        ],
+      });
+    }
+    return segments;
+  }, [data]);
 
   return (
     <div className="map-preview dashboard-map-preview">
@@ -51,6 +96,7 @@ export function DashboardMapPreview() {
           maxBoundsViscosity={0.7}
           scrollWheelZoom={false}
           zoomControl={false}
+          preferCanvas={true}
           className="dashboard-leaflet-map"
         >
           {basemap === "satellite" ? (
@@ -71,34 +117,20 @@ export function DashboardMapPreview() {
             />
           )}
           <ZoomControl position="topright" />
-          {data.buildings.filter((building) => building.points.length >= 3).map((building) => (
+          {validBuildings.map((building) => (
             <Polygon
               key={building.id}
               positions={building.points}
-              pathOptions={{
-                color: "#278b70",
-                fillColor: "#8fd1bd",
-                fillOpacity: 0.42,
-                weight: 1.5,
-              }}
+              pathOptions={BUILDING_PATH_OPTIONS}
             />
           ))}
-          {data.pathways.map((pathway) => {
-            const source = data.nodes.find((node) => node.id === pathway.sourceNodeId);
-            const destination = data.nodes.find((node) => node.id === pathway.destinationNodeId);
-            if (!source || !destination) return null;
-            return (
-              <Polyline
-                key={pathway.id}
-                positions={[
-                  [source.lat, source.lng],
-                  ...pathway.pathPoints,
-                  [destination.lat, destination.lng],
-                ]}
-                pathOptions={{ color: "#005931", weight: 3, opacity: 0.8 }}
-              />
-            );
-          })}
+          {pathwaySegments.map((segment) => (
+            <Polyline
+              key={segment.id}
+              positions={segment.positions}
+              pathOptions={PATHWAY_PATH_OPTIONS}
+            />
+          ))}
         </MapContainer>
       )}
       <div className="dashboard-basemap-toggle" role="group" aria-label="Basemap">

@@ -1,7 +1,9 @@
-import { PropsWithChildren, useEffect, useState } from "react";
+import { PropsWithChildren, useContext, useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useAuth } from "../features/auth/AuthContext";
-import logo from "../assets/figma/brand/kumpas-logo.png";
+import { prefetchRoute, preloadRouteChunk } from "../routes/routeLoaders";
+import logo from "../assets/figma/brand/kumpas-logo.webp";
 import dashboardIcon from "../assets/figma/navigation/dashboard.svg";
 import analyticsIcon from "../assets/figma/navigation/analytics.svg";
 import mapEditorIcon from "../assets/figma/navigation/map-editor.svg";
@@ -51,11 +53,16 @@ export const links = [
 
 export function Shell({ children }: PropsWithChildren) {
   const { session } = useAuth();
+  const queryClient = useContext(QueryClientContext);
   const [open, setOpen] = useState(false);
   const [minimized, setMinimized] = useState(() => {
     return localStorage.getItem("isucamp_sidebar_minimized") === "true";
   });
   const location = useLocation();
+  const warmRoute = (to: string) => {
+    if (queryClient) prefetchRoute(to, queryClient);
+    else preloadRouteChunk(to);
+  };
 
   const title =
     location.pathname === "/profile" ? "My Profile" : links.find((l) => l.to === location.pathname)?.label ?? "Page not found";
@@ -101,6 +108,8 @@ export function Shell({ children }: PropsWithChildren) {
               <div key={to} className="sidebar-nav-item">
                 <NavLink
                   to={to}
+                  onMouseEnter={() => warmRoute(to)}
+                  onFocus={() => warmRoute(to)}
                   onClick={() => setOpen(false)}
                   className={({ isActive }) => (isActive ? "active" : "")}
                 >
@@ -123,13 +132,13 @@ export function Shell({ children }: PropsWithChildren) {
         <div className="sidebar-bottom-section">
           {minimized ? (
             <div className="minimized-profile-container">
-              <NavLink to="/profile" className="minimized-avatar-btn" aria-label="Open profile" title="My Profile" onClick={() => setOpen(false)}>
+              <NavLink to="/profile" className="minimized-avatar-btn" aria-label="Open profile" title="My Profile" onMouseEnter={() => warmRoute("/profile")} onFocus={() => warmRoute("/profile")} onClick={() => setOpen(false)}>
                 <img src={profileUserIcon} alt="" /><span className="online-indicator" />
               </NavLink>
             </div>
           ) : (
             <div className="profile">
-              <NavLink to="/profile" className="sidebar-profile-link" aria-label={`Open profile for ${session?.username ?? "Administrator"}`} onClick={() => setOpen(false)}>
+              <NavLink to="/profile" className="sidebar-profile-link" aria-label={`Open profile for ${session?.username ?? "Administrator"}`} onMouseEnter={() => warmRoute("/profile")} onFocus={() => warmRoute("/profile")} onClick={() => setOpen(false)}>
               <div className="avatar">
                 <img src={profileUserIcon} alt="" />
               </div>

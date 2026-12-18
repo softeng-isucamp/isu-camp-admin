@@ -7,7 +7,7 @@ import { FeedbackStack, useFeedback } from "../../components/Feedback";
 import { services } from "../../services/api";
 import { useAuth } from "../auth/AuthContext";
 import { usePermissions } from "../auth/usePermissions";
-import { campusCenter } from "../../services/mockData";
+import { campusCenter } from "../../lib/campusCenter";
 import type { Building, Location, Pathway, RouteNode } from "../../types";
 import { polygonFeatureAnchor } from "./mapEditing";
 import type { PathwayCrossing } from "./pathway/pathwayTopology";

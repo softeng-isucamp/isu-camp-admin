@@ -1772,7 +1772,15 @@ export const services: Services = {
         apiJson<{ pathways: BackendPathway[] }>("/api/pathways"),
         apiJson<{ path_points: BackendPathPoint[] }>("/api/path-points"),
       ]);
-      return pathwayResponse.pathways.map((pathway) => normalizeBackendPathway(pathway, pointResponse.path_points));
+      const pointsByPathway = new Map<number, BackendPathPoint[]>();
+      for (const point of pointResponse.path_points) {
+        const list = pointsByPathway.get(point.pathway_id);
+        if (list) list.push(point);
+        else pointsByPathway.set(point.pathway_id, [point]);
+      }
+      return pathwayResponse.pathways.map((pathway) =>
+        normalizeBackendPathway(pathway, pointsByPathway.get(pathway.pathway_id) ?? []),
+      );
     },
 
     createPathway: async (pathway) => {

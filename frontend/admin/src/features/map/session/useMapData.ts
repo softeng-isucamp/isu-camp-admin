@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { services } from "../../../services/api";
 import { errorMessage } from "../../../services/errors";
+import { fetchLocationDirectory, LOCATION_DIRECTORY_QUERY_KEY } from "../../../services/locationDirectory";
 import { echagueCampusBoundary } from "../campusBoundary";
 import { deriveMapLoad, mapLoadProgressFor, type MapLoadState, type QueryLoadState } from "./mapLoadProgress";
 
@@ -27,34 +28,29 @@ export function useMapData() {
     queryKey: ["map"],
     queryFn: async () => {
       loadProgress.update({ mapStagesDone: 0 });
-      const buildings = await services.map.buildings();
-      loadProgress.update({ mapStagesDone: 1 });
-      const locations = await services.map.locations();
-      loadProgress.update({ mapStagesDone: 2 });
-      const nodes = await services.map.nodes();
-      loadProgress.update({ mapStagesDone: 3 });
-      const pathways = await services.map.pathways();
-      loadProgress.update({ mapStagesDone: 4 });
+      let stagesDone = 0;
+      const trackStage = <T,>(request: Promise<T>): Promise<T> =>
+        request.then((result) => {
+          stagesDone += 1;
+          loadProgress.update({ mapStagesDone: stagesDone });
+          return result;
+        });
+      const [buildings, locations, nodes, pathways] = await Promise.all([
+        trackStage(services.map.buildings()),
+        trackStage(services.map.locations()),
+        trackStage(services.map.nodes()),
+        trackStage(services.map.pathways()),
+      ]);
       return { buildings, locations, nodes, pathways };
     },
   });
   const directoryQuery = useQuery({
-    queryKey: ["locations", "map-directory"],
+    queryKey: LOCATION_DIRECTORY_QUERY_KEY,
     queryFn: async () => {
       loadProgress.update({ directoryDetail: undefined });
-      const first = await services.locations.list("", 1, 100);
-      const pages = Math.ceil(first.total / first.pageSize);
-      let fetched = 1;
-      loadProgress.update({ directoryDetail: `${fetched} of ${pages} pages` });
-      const remaining = await Promise.all(
-        Array.from({ length: Math.max(0, pages - 1) }, async (_, index) => {
-          const page = await services.locations.list("", index + 2, first.pageSize);
-          fetched += 1;
-          loadProgress.update({ directoryDetail: `${fetched} of ${pages} pages` });
-          return page;
-        }),
-      );
-      return [first, ...remaining].flatMap((page) => page.items);
+      return fetchLocationDirectory((fetched, pages) => {
+        loadProgress.update({ directoryDetail: `${fetched} of ${pages} pages` });
+      });
     },
     retry: false,
   });

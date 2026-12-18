@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { API_MODE, services, setMockFailure } from "../../services/api";
+import { fetchLocationDirectory, LOCATION_DIRECTORY_QUERY_KEY } from "../../services/locationDirectory";
 import { errorMessage } from "../../services/errors";
 import {
   Badge,
@@ -324,16 +325,8 @@ export function Locations() {
   }, [activeOverlay]);
 
   const directoryQuery = useQuery({
-    queryKey: ["locations", "directory"],
-    queryFn: async () => {
-      const first = await services.locations.list("", 1, 100);
-      const pages = Math.ceil(first.total / first.pageSize);
-      const remaining = await Promise.all(
-        Array.from({ length: Math.max(0, pages - 1) }, (_, index) =>
-          services.locations.list("", index + 2, first.pageSize)),
-      );
-      return [first, ...remaining].flatMap((result) => result.items);
-    },
+    queryKey: LOCATION_DIRECTORY_QUERY_KEY,
+    queryFn: () => fetchLocationDirectory(),
   });
   const directory = directoryQuery.data;
 
@@ -388,8 +381,21 @@ export function Locations() {
     setError("");
     openDialog("add");
   }, [allLocations, routeLocation.search, canAdd]);
-  const buildingOptions = allLocations.filter(isLocationContainer);
-  const buildingsById = new Map(allLocations.filter(isLocationContainer).map((item) => [item.id, item]));
+  const buildingOptions = useMemo(() => allLocations.filter(isLocationContainer), [allLocations]);
+  const buildingsById = useMemo(
+    () => new Map(buildingOptions.map((item) => [item.id, item])),
+    [buildingOptions],
+  );
+  const childrenByParentId = useMemo(() => {
+    const grouped = new Map<string, Location[]>();
+    for (const loc of allLocations) {
+      if (!loc.parentId) continue;
+      const list = grouped.get(loc.parentId);
+      if (list) list.push(loc);
+      else grouped.set(loc.parentId, [loc]);
+    }
+    return grouped;
+  }, [allLocations]);
   const floors = useMemo(() => {
     const compatibilityFloors = allLocations.filter((item) => item.type === "Floor" && item.parentId && buildingsById.has(item.parentId));
     const derivedFloors = allLocations
@@ -517,9 +523,10 @@ export function Locations() {
     const result: FamilyRow[][] = [];
 
     // Find roots
-    const rootBuildings = allLocations.filter((loc) => isLocationContainer(loc) && (
-      matchingKeys.has(locationIdentityKey(loc)) || allLocations.some((child) => matchingKeys.has(locationIdentityKey(child)) && child.parentId === loc.id)
-    ));
+    const rootBuildings = buildingOptions.filter((loc) =>
+      matchingKeys.has(locationIdentityKey(loc)) ||
+      (childrenByParentId.get(loc.id) ?? []).some((child) => matchingKeys.has(locationIdentityKey(child))),
+    );
     const standalone = hierarchyItems.filter((loc) => loc.parentId === null && isPlace(loc) && !isLocationContainer(loc));
     // Rows nested under a Building, including ones hidden by a collapsed node.
     const nestedKeys = new Set<string>();
@@ -527,13 +534,12 @@ export function Locations() {
     for (const bldg of rootBuildings) {
       const rootWasMatched = matchingKeys.has(locationIdentityKey(bldg));
       const bldgCollapsed = expandByDefault === toggledNodes.has(bldg.id);
-      const childLocations = allLocations.filter((loc) =>
+      const directChildren = childrenByParentId.get(bldg.id) ?? [];
+      const childLocations = directChildren.filter((loc) =>
         loc.type !== "Floor" && !isLocationContainer(loc) &&
-        loc.parentId === bldg.id &&
         (matchingKeys.has(locationIdentityKey(loc)) || (rootWasMatched && hierarchyFilterKeys.has(locationIdentityKey(loc)))),
       );
-      const explicitFloors = allLocations.filter((loc) =>
-        loc.parentId === bldg.id &&
+      const explicitFloors = directChildren.filter((loc) =>
         loc.type === "Floor" &&
         ((query.trim() !== "" && matchingKeys.has(locationIdentityKey(loc))) || (rootWasMatched && type === "All Types" && (status === "All Statuses" || status === "All Status")) || childLocations.some((child) =>
           child.parentId === loc.id ||
@@ -558,27 +564,48 @@ export function Locations() {
           positioned: false,
         }));
       const childFloors = [...explicitFloors, ...inferredFloors].sort((a, b) => floorNameRank(a.name) - floorNameRank(b.name) || a.name.localeCompare(b.name));
-      const childFloorIds = new Set(childFloors.map((floor) => floor.id));
-      for (const loc of [...childFloors, ...childLocations, ...allLocations.filter((loc) => loc.parentId && childFloorIds.has(loc.parentId))]) {
+      for (const floor of childFloors) {
+        nestedKeys.add(locationIdentityKey(floor));
+        for (const loc of childrenByParentId.get(floor.id) ?? []) {
+          nestedKeys.add(locationIdentityKey(loc));
+        }
+      }
+      for (const loc of childLocations) {
         nestedKeys.add(locationIdentityKey(loc));
       }
       const family: FamilyRow[] = [];
       family.push({ item: bldg, level: 0, hasChildren: childFloors.length > 0, isLast: false, isCollapsed: bldgCollapsed, childSummary: childFloors.length > 0 ? `${plural(childFloors.length, "floor")} · ${plural(childLocations.length, "indoor location")}` : undefined });
 
       if (!bldgCollapsed) {
+        const directByFloorName = new Map<string, Location[]>();
+        for (const loc of directChildren) {
+          if (loc.type === "Floor" || isLocationContainer(loc)) continue;
+          const key = locationIdentityKey(loc);
+          if (!matchingKeys.has(key) && !(rootWasMatched && hierarchyFilterKeys.has(key))) continue;
+          const floorName = loc.floor || "Unspecified Floor";
+          const bucket = directByFloorName.get(floorName);
+          if (bucket) bucket.push(loc);
+          else directByFloorName.set(floorName, [loc]);
+        }
+
         childFloors.forEach((flr, flrIndex) => {
           const flrCollapsed = expandByDefault === toggledNodes.has(flr.id);
-          const childRooms = allLocations.filter((loc) => {
+          const floorChildren = childrenByParentId.get(flr.id) ?? [];
+          const seenRoomKeys = new Set<string>();
+          const childRooms: Location[] = [];
+          for (const loc of floorChildren) {
             const key = locationIdentityKey(loc);
-            // A matching Building exposes its descendants, while explicit filters still apply.
-            const included = matchingKeys.has(key) || (rootWasMatched && hierarchyFilterKeys.has(key));
-            // Blank floors belong to the same fallback group created above.
-            const belongsToFloor = loc.parentId === flr.id || (
-              loc.parentId === bldg.id && (loc.floor || "Unspecified Floor") === flr.name &&
-              loc.type !== "Floor" && !isLocationContainer(loc)
-            );
-            return included && belongsToFloor;
-          });
+            if (!matchingKeys.has(key) && !(rootWasMatched && hierarchyFilterKeys.has(key))) continue;
+            if (seenRoomKeys.has(key)) continue;
+            seenRoomKeys.add(key);
+            childRooms.push(loc);
+          }
+          for (const loc of directByFloorName.get(flr.name) ?? []) {
+            const key = locationIdentityKey(loc);
+            if (seenRoomKeys.has(key)) continue;
+            seenRoomKeys.add(key);
+            childRooms.push(loc);
+          }
           family.push({
             item: flr,
             level: 1,
@@ -620,17 +647,31 @@ export function Locations() {
     }
 
     return result;
-  }, [items, hierarchyItems, hierarchyFilterKeys, matchingKeys, allLocations, viewMode, toggledNodes, expandByDefault, type, status, query]);
+  }, [items, hierarchyItems, hierarchyFilterKeys, matchingKeys, buildingOptions, childrenByParentId, viewMode, toggledNodes, expandByDefault, type, status, query]);
 
   const hierarchyTotal = hierarchyFamilies.length;
-  const hierarchyDisplayCount = hierarchyItems.filter((item) => item.type !== "Floor").length;
+  const hierarchyDisplayCount = useMemo(
+    () => hierarchyItems.filter((item) => item.type !== "Floor").length,
+    [hierarchyItems],
+  );
   const hierarchyPageCount = Math.max(1, Math.ceil(hierarchyTotal / pageSize));
   const effectiveHierarchyPage = Math.min(page, hierarchyPageCount);
-  const pagedFamilies = viewMode === "hierarchy"
-    ? hierarchyFamilies.slice((effectiveHierarchyPage - 1) * pageSize, effectiveHierarchyPage * pageSize)
-    : hierarchyFamilies;
-  const visibleRows = pagedFamilies.flat();
-  const uniqueVisibleRows = visibleRows.filter(({ item }, index, rows) => rows.findIndex((row) => locationIdentityKey(row.item) === locationIdentityKey(item)) === index);
+  const uniqueVisibleRows = useMemo(() => {
+    const pagedFamilies = viewMode === "hierarchy"
+      ? hierarchyFamilies.slice((effectiveHierarchyPage - 1) * pageSize, effectiveHierarchyPage * pageSize)
+      : hierarchyFamilies;
+    const seen = new Set<string>();
+    const rows: FamilyRow[] = [];
+    for (const family of pagedFamilies) {
+      for (const row of family) {
+        const key = locationIdentityKey(row.item);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        rows.push(row);
+      }
+    }
+    return rows;
+  }, [hierarchyFamilies, viewMode, effectiveHierarchyPage, pageSize]);
 
   useEffect(() => {
     if (viewMode !== "hierarchy") return;

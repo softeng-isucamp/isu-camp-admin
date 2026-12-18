@@ -1,5 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { PageIcon } from "../../components/PageIcon";
 import { Card, Badge, Empty, ProgressBar, Spinner } from "../../components/UI";
@@ -9,14 +9,19 @@ import { formatDateTime } from "../../lib/format";
 import type { DashboardRange } from "../../types";
 import metricBuildings from "../../assets/figma/dashboard/metric-buildings.svg";
 import metricOffices from "../../assets/figma/dashboard/metric-offices.svg";
-import { DashboardMapPreview } from "./DashboardMapPreview";
 import { AccountTypeSplit } from "./AccountTypeSplit";
 import { RangeSelect, rangeLabel } from "./RangeSelect";
+import { prefetchRoute } from "../../routes/routeLoaders";
+
+const DashboardMapPreview = lazy(() =>
+  import("./DashboardMapPreview").then((m) => ({ default: m.DashboardMapPreview })),
+);
 
 const dashboardAnalyticsQueryKey = (range: DashboardRange) => ["dashboard-analytics", range] as const;
 
 export function Dashboard() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [range, setRange] = useState<DashboardRange>("week");
   const { data, error, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["dashboard", range],
@@ -97,9 +102,11 @@ export function Dashboard() {
                     <h2>Campus Map Preview</h2>
                     <p>Preview campus locations and pathways.</p>
                   </div>
-                  <Link to="/map-editor">Expand View ↗</Link>
+                  <Link to="/map-editor" onMouseEnter={() => prefetchRoute("/map-editor", queryClient)} onFocus={() => prefetchRoute("/map-editor", queryClient)}>Expand View ↗</Link>
                 </div>
-                <DashboardMapPreview />
+                <Suspense fallback={<div className="map-preview dashboard-map-preview"><div className="dashboard-map-state" role="status"><Spinner size={18} /> Loading campus map…</div></div>}>
+                  <DashboardMapPreview />
+                </Suspense>
               </Card>
               <Card>
                 <div className="card-heading">

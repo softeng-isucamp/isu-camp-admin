@@ -1,7 +1,6 @@
 import type { Building, Location, Pathway, RouteNode } from "../types";
 import { indoorLocationTypes } from "../lib/locationPolicy";
-
-export const campusCenter: [number, number] = [16.720868, 121.689698];
+export { campusCenter } from "../lib/campusCenter";
 export const buildings: Building[] = [];
 
 const seededIndoorLocations: Location[] = [

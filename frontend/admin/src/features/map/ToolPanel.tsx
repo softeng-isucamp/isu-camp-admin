@@ -1,4 +1,4 @@
-import { campusCenter } from "../../services/mockData";
+import { campusCenter } from "../../lib/campusCenter";
 import type { Building, Pathway, RouteNode } from "../../types";
 import { BuildingToolPanel } from "./building/BuildingToolPanel";
 import type { useBuildingFootprintEditing } from "./building/useBuildingFootprintEditing";

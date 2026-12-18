@@ -35,8 +35,9 @@ describe("Map Editor loading overlay", () => {
     renderEditor();
 
     expect(overlay()).toHaveAttribute("aria-valuenow", expect.stringMatching(/^\d+$/));
-    expect(screen.getByRole("status")).toHaveTextContent("Buildings");
-    expect(services.map.locations).not.toHaveBeenCalled();
+    expect(services.map.locations).toHaveBeenCalledTimes(1);
+    expect(services.map.nodes).toHaveBeenCalledTimes(1);
+    expect(services.map.pathways).toHaveBeenCalledTimes(1);
     // The chrome behind the veil is out of keyboard reach; the overlay itself is not.
     expect(toolRailInert()).toBe(true);
     expect(overlay()?.closest("[inert]")).toBeNull();
@@ -70,7 +71,7 @@ describe("Map Editor loading overlay", () => {
   it("does not appear for cached data, nor for a background refetch", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(["map"], { buildings: [], locations: [], nodes: [], pathways: [] });
-    queryClient.setQueryData(["locations", "map-directory"], []);
+    queryClient.setQueryData(["locations", "directory"], []);
     const refetch = deferred<Building[]>();
     vi.mocked(services.map.buildings).mockReturnValue(refetch.promise);
 
