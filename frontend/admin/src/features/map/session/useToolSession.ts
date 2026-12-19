@@ -5,7 +5,7 @@ import type { AdminPermissionAction, Pathway } from "../../../types";
 import type { useBuildingFootprintEditing } from "../building/useBuildingFootprintEditing";
 import type { usePathwayEditing } from "../pathway/usePathwayEditing";
 import type { useRouteNodePointTool } from "../routeNode/useRouteNodePointTool";
-import type { ActiveToolDraft, ToolType } from "../types";
+import type { ActiveToolDraft, ToolType, WorkingSessionState } from "../types";
 import type { WorkingSessionJournal, WorkingSessionKey } from "../WorkingSessionJournal";
 import type { WorkingSessionManager } from "../WorkingSessionManager";
 
@@ -62,8 +62,7 @@ export function useToolSession({
   const [, setRevision] = useState(0);
   const [pendingToolRequest, setPendingToolRequest] = useState<PendingToolRequest | null>(null);
 
-  const uiSummarySignature = () => {
-    const state = manager.getState();
+  const uiSummarySignature = (state: WorkingSessionState) => {
     const active = state.activeDraft;
     return [
       active ? `${active.id}:${active.toolType}:${active.label}:${active.isSuspended ? 1 : 0}` : "none",
@@ -73,11 +72,14 @@ export function useToolSession({
       state.uncommittedCount,
     ].join("|");
   };
-  const lastSummaryRef = useRef<string>(uiSummarySignature());
+  const lastSummaryRef = useRef<string | null>(null);
+  if (lastSummaryRef.current === null) {
+    lastSummaryRef.current = uiSummarySignature(manager.getState());
+  }
 
   useEffect(
-    () => manager.subscribe(() => {
-      const nextSummary = uiSummarySignature();
+    () => manager.subscribe((state) => {
+      const nextSummary = uiSummarySignature(state);
       if (nextSummary !== lastSummaryRef.current) {
         lastSummaryRef.current = nextSummary;
         setRevision((revision) => revision + 1);
@@ -105,7 +107,7 @@ export function useToolSession({
       dirty = false;
       journal.save(key, {
         schemaVersion: 1,
-        snapshot: manager.exportSnapshot(),
+        snapshot: manager.getSnapshotForSerialization(),
       });
     };
     const scheduleSave = () => {

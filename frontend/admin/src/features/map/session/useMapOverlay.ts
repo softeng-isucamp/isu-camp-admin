@@ -1,9 +1,18 @@
 import { useCallback, useState } from "react";
 import type { Building, Location, Pathway, RouteNode } from "../../../types";
+import { locationIdentityKey } from "../../../lib/locationPolicy";
 
 type Identified = { id: string };
-const withPut = <T extends Identified>(items: T[], puts: T[], replacing: readonly string[] = []) => [
-  ...items.filter((item) => !replacing.includes(item.id) && !puts.some((put) => put.id === item.id)),
+const withPut = <T extends Identified>(
+  items: T[],
+  puts: T[],
+  replacing: readonly string[] = [],
+  getKey: (item: T) => string = (item) => item.id,
+) => [
+  ...items.filter((item) => {
+    const key = getKey(item);
+    return !replacing.includes(item.id) && !puts.some((put) => getKey(put) === key);
+  }),
   ...puts,
 ];
 const without = <T extends Identified>(items: T[], id: string) => items.filter((item) => item.id !== id);
@@ -19,7 +28,10 @@ export function useMapOverlay(directoryBuildings: readonly Building[] | undefine
   const [deletedPathwayIds, setDeletedPathwayIds] = useState<string[]>([]);
   const [buildings, setBuildings] = useState<Building[]>([]);
 
-  const putLocation = useCallback((location: Location) => setLocations((items) => withPut(items, [location])), []);
+  const putLocation = useCallback(
+    (location: Location) => setLocations((items) => withPut(items, [location], [], locationIdentityKey)),
+    [],
+  );
   const putNode = useCallback((node: RouteNode) => setNodes((items) => withPut(items, [node])), []);
   const putBuilding = useCallback((building: Building) => setBuildings((items) => withPut(items, [building])), []);
   /** Puts each pathway by id; `replacing` also drops overlay entries under other ids (e.g. a provisional id). */

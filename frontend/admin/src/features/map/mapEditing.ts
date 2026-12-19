@@ -7,34 +7,39 @@ export const polygonCentroid = (points: MapPoint[]): MapPoint => points.length
   ? [points.reduce((sum, [lat]) => sum + lat, 0) / points.length, points.reduce((sum, [, lng]) => sum + lng, 0) / points.length]
   : [0, 0];
 
+const orientation = (a: MapPoint, b: MapPoint, c: MapPoint): number => {
+  const value = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  return Math.abs(value) < Number.EPSILON ? 0 : value > 0 ? 1 : 2;
+};
+
+const onSegment = (a: MapPoint, b: MapPoint, c: MapPoint): boolean =>
+  (a[0] < c[0] ? a[0] : c[0]) <= b[0]
+  && b[0] <= (a[0] > c[0] ? a[0] : c[0])
+  && (a[1] < c[1] ? a[1] : c[1]) <= b[1]
+  && b[1] <= (a[1] > c[1] ? a[1] : c[1]);
+
+const segmentsIntersect = (a: MapPoint, b: MapPoint, c: MapPoint, d: MapPoint): boolean => {
+  const abC = orientation(a, b, c);
+  const abD = orientation(a, b, d);
+  const cdA = orientation(c, d, a);
+  const cdB = orientation(c, d, b);
+  if (abC !== abD && cdA !== cdB) return true;
+  return (abC === 0 && onSegment(a, c, b)) || (abD === 0 && onSegment(a, d, b))
+    || (cdA === 0 && onSegment(c, a, d)) || (cdB === 0 && onSegment(c, b, d));
+};
+
 /** Returns true when two non-adjacent polygon edges cross or overlap. */
 export const polygonSelfIntersects = (points: MapPoint[]): boolean => {
   const ring = points.length > 1 && points[0][0] === points[points.length - 1][0] && points[0][1] === points[points.length - 1][1]
     ? points.slice(0, -1)
     : points;
   if (ring.length < 4) return false;
-  const orientation = (a: MapPoint, b: MapPoint, c: MapPoint) => {
-    const value = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    return Math.abs(value) < Number.EPSILON ? 0 : value > 0 ? 1 : 2;
-  };
-  const onSegment = (a: MapPoint, b: MapPoint, c: MapPoint) =>
-    Math.min(a[0], c[0]) <= b[0] && b[0] <= Math.max(a[0], c[0])
-    && Math.min(a[1], c[1]) <= b[1] && b[1] <= Math.max(a[1], c[1]);
-  const intersects = (a: MapPoint, b: MapPoint, c: MapPoint, d: MapPoint) => {
-    const abC = orientation(a, b, c);
-    const abD = orientation(a, b, d);
-    const cdA = orientation(c, d, a);
-    const cdB = orientation(c, d, b);
-    if (abC !== abD && cdA !== cdB) return true;
-    return (abC === 0 && onSegment(a, c, b)) || (abD === 0 && onSegment(a, d, b))
-      || (cdA === 0 && onSegment(c, a, d)) || (cdB === 0 && onSegment(c, b, d));
-  };
   for (let first = 0; first < ring.length; first += 1) {
     const firstEnd = (first + 1) % ring.length;
     for (let second = first + 1; second < ring.length; second += 1) {
       const secondEnd = (second + 1) % ring.length;
       if (first === second || firstEnd === second || secondEnd === first) continue;
-      if (intersects(ring[first], ring[firstEnd], ring[second], ring[secondEnd])) return true;
+      if (segmentsIntersect(ring[first], ring[firstEnd], ring[second], ring[secondEnd])) return true;
     }
   }
   return false;
@@ -45,11 +50,32 @@ export const polygonIsNonDegenerate = (points: MapPoint[]): boolean => {
   const ring = points.length > 1 && points[0][0] === points[points.length - 1][0] && points[0][1] === points[points.length - 1][1]
     ? points.slice(0, -1)
     : points;
-  if (ring.length < 3 || new Set(ring.map((point) => point.join(","))).size < 3) return false;
-  const twiceArea = ring.reduce((sum, point, index) => {
+  if (ring.length < 3) return false;
+  let distinctCount = 1;
+  const lat0 = ring[0][0];
+  const lng0 = ring[0][1];
+  let lat1 = 0;
+  let lng1 = 0;
+  for (let i = 1; i < ring.length; i += 1) {
+    const lat = ring[i][0];
+    const lng = ring[i][1];
+    if (lat === lat0 && lng === lng0) continue;
+    if (distinctCount === 1) {
+      lat1 = lat;
+      lng1 = lng;
+      distinctCount = 2;
+    } else if (lat !== lat1 || lng !== lng1) {
+      distinctCount = 3;
+      break;
+    }
+  }
+  if (distinctCount < 3) return false;
+  let twiceArea = 0;
+  for (let index = 0; index < ring.length; index += 1) {
+    const point = ring[index];
     const next = ring[(index + 1) % ring.length];
-    return sum + point[0] * next[1] - next[0] * point[1];
-  }, 0);
+    twiceArea += point[0] * next[1] - next[0] * point[1];
+  }
   return Math.abs(twiceArea) > Number.EPSILON;
 };
 
@@ -253,7 +279,32 @@ export const isPointInBounds = (
   return lat >= south && lat <= north && lng >= west && lng <= east;
 };
 
-export const overlayChanges = <T extends { id: string }>(original: T[], changed: T[]) => {
-  const changes = new Map(changed.map((item) => [item.id, item]));
-  return original.map((item) => changes.get(item.id) ?? item).concat(changed.filter((item) => !original.some((candidate) => candidate.id === item.id)));
+export const overlayChanges = <T extends { id: string }>(
+  original: T[],
+  changed: T[],
+  getKey: (item: T) => string = (item) => item.id,
+): T[] => {
+  if (changed.length === 0) return original;
+  const changes = new Map<string, T>();
+  for (let i = 0; i < changed.length; i += 1) {
+    changes.set(getKey(changed[i]), changed[i]);
+  }
+  const result = new Array<T>(original.length);
+  for (let i = 0; i < original.length; i += 1) {
+    const item = original[i];
+    const key = getKey(item);
+    const replacement = changes.get(key);
+    if (replacement !== undefined) {
+      result[i] = replacement;
+      changes.delete(key);
+    } else {
+      result[i] = item;
+    }
+  }
+  if (changes.size > 0) {
+    for (const remaining of changes.values()) {
+      result.push(remaining);
+    }
+  }
+  return result;
 };

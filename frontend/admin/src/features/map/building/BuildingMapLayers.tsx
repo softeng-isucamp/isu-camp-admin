@@ -5,9 +5,8 @@ import { geometryOnCampus, pointOnCampus, type MapPoint } from "../campusBoundar
 import type { EditorMode } from "../types";
 import type L from "leaflet";
 import { createLocationPinIcon, createVertexIcon, splitIcon } from "../mapIcons";
-import { polygonFeatureAnchor, polygonIsNonDegenerate, polygonSelfIntersects, translatePolygon } from "../mapEditing";
+import { polygonCentroid, polygonFeatureAnchor, polygonIsNonDegenerate, polygonSelfIntersects, translatePolygon } from "../mapEditing";
 import { MAP_DANGER } from "../mapColors";
-import type { useBuildingFootprintEditing } from "./useBuildingFootprintEditing";
 
 const PIN_BOUNDS_MARGIN = 0.0006;
 
@@ -186,8 +185,100 @@ export const BuildingFootprintLayer = memo(function BuildingFootprintLayer({
   );
 });
 
+interface BuildingDraftVertexItemProps {
+  index: number;
+  point: MapPoint;
+  icon: L.DivIcon;
+  draggable: boolean;
+  registerRef: (index: number, marker: L.Marker | null) => void;
+  onDragStart: () => void;
+  onDrag: (index: number, marker: L.Marker) => void;
+  onDragEnd: (index: number, marker: L.Marker) => void;
+}
+
+const BuildingDraftVertexItem = memo(function BuildingDraftVertexItem({
+  index,
+  point,
+  icon,
+  draggable,
+  registerRef,
+  onDragStart,
+  onDrag,
+  onDragEnd,
+}: BuildingDraftVertexItemProps) {
+  const ctxRef = useRef({ index, onDragStart, onDrag, onDragEnd });
+  ctxRef.current = { index, onDragStart, onDrag, onDragEnd };
+
+  const setRef = useCallback(
+    (marker: L.Marker | null) => registerRef(index, marker),
+    [registerRef, index],
+  );
+
+  const eventHandlers = useMemo(() => ({
+    dragstart: () => {
+      ctxRef.current.onDragStart();
+    },
+    drag: (event: L.LeafletEvent) => {
+      ctxRef.current.onDrag(ctxRef.current.index, event.target as L.Marker);
+    },
+    dragend: (event: L.LeafletEvent) => {
+      ctxRef.current.onDragEnd(ctxRef.current.index, event.target as L.Marker);
+    },
+  }), []);
+
+  return (
+    <Marker
+      ref={setRef}
+      position={point}
+      icon={icon}
+      draggable={draggable}
+      eventHandlers={eventHandlers}
+    />
+  );
+});
+
+interface BuildingDraftSplitItemProps {
+  index: number;
+  position: MapPoint;
+  registerRef: (index: number, marker: L.Marker | null) => void;
+  onInsert: (index: number) => void;
+}
+
+const BuildingDraftSplitItem = memo(function BuildingDraftSplitItem({
+  index,
+  position,
+  registerRef,
+  onInsert,
+}: BuildingDraftSplitItemProps) {
+  const ctxRef = useRef({ index, onInsert });
+  ctxRef.current = { index, onInsert };
+
+  const setRef = useCallback(
+    (marker: L.Marker | null) => registerRef(index, marker),
+    [registerRef, index],
+  );
+
+  const eventHandlers = useMemo(() => ({
+    click: () => ctxRef.current.onInsert(ctxRef.current.index),
+  }), []);
+
+  return (
+    <Marker
+      ref={setRef}
+      position={position}
+      icon={splitIcon}
+      eventHandlers={eventHandlers}
+    />
+  );
+});
+
 interface BuildingDraftLayerProps {
-  editor: ReturnType<typeof useBuildingFootprintEditing>;
+  points: MapPoint[];
+  polygonInvalid: boolean;
+  polygonInteraction: "draw" | "reshape" | "move";
+  updatePolygonVertex: (index: number, point: MapPoint) => void;
+  insertPolygonVertex: (index: number) => void;
+  movePolygon: (point: MapPoint) => void;
   mode: EditorMode;
   campusBoundary: MapPoint[];
   isOverviewZoom: boolean;
@@ -195,8 +286,18 @@ interface BuildingDraftLayerProps {
 }
 
 /** The polygon tool's in-progress footprint: outline, anchor pin, vertex handles, and reshape/move handles. */
-export const BuildingDraftLayer = memo(function BuildingDraftLayer({ editor, mode, campusBoundary, isOverviewZoom, onError: setError }: BuildingDraftLayerProps) {
-  const { points, polygonInvalid, polygonInteraction, updatePolygonVertex, insertPolygonVertex, movePolygon } = editor;
+export const BuildingDraftLayer = memo(function BuildingDraftLayer({
+  points,
+  polygonInvalid,
+  polygonInteraction,
+  updatePolygonVertex,
+  insertPolygonVertex,
+  movePolygon,
+  mode,
+  campusBoundary,
+  isOverviewZoom,
+  onError: setError,
+}: BuildingDraftLayerProps) {
   const draftPolygonRef = useRef<L.Polygon | null>(null);
   const anchorMarkerRef = useRef<L.Marker | null>(null);
   const vertexMarkerRefs = useRef<Map<number, L.Marker>>(new Map());
@@ -226,7 +327,12 @@ export const BuildingDraftLayer = memo(function BuildingDraftLayer({ editor, mod
     weight: 2,
   }), [polygonInvalid]);
 
-  const syncImperativePolygon = (nextPoints: [number, number][], movedVertexIndex?: number) => {
+  const vertexIcons = useMemo(
+    () => points.map((_, i) => createVertexIcon(i)),
+    [points.length],
+  );
+
+  const syncImperativePolygon = useCallback((nextPoints: [number, number][], movedVertexIndex?: number) => {
     const poly = draftPolygonRef.current;
     if (!poly || typeof poly.setLatLngs !== "function") return false;
     poly.setLatLngs(nextPoints);
@@ -240,13 +346,13 @@ export const BuildingDraftLayer = memo(function BuildingDraftLayer({ editor, mod
       }
     }
     if (nextPoints.length >= 3) {
-      const nextAnchor = polygonFeatureAnchor(nextPoints);
-      anchorMarkerRef.current?.setLatLng(nextAnchor);
+      // Fast O(n) centroid during live drag frames; area-weighted anchor recomputes on commit.
+      anchorMarkerRef.current?.setLatLng(polygonCentroid(nextPoints));
     }
     return true;
-  };
+  }, []);
 
-  const syncAdjacentSplits = (nextPoints: [number, number][], vertexIndex: number) => {
+  const syncAdjacentSplits = useCallback((nextPoints: [number, number][], vertexIndex: number) => {
     const n = nextPoints.length;
     if (n < 3) return;
     const prevIdx = (vertexIndex - 1 + n) % n;
@@ -255,7 +361,129 @@ export const BuildingDraftLayer = memo(function BuildingDraftLayer({ editor, mod
       const b = nextPoints[(idx + 1) % n];
       splitMarkerRefs.current.get(idx)?.setLatLng([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
     }
+  }, []);
+
+  const actionRef = useRef({
+    points,
+    anchor,
+    campusBoundary,
+    updatePolygonVertex,
+    insertPolygonVertex,
+    movePolygon,
+    setError,
+    syncImperativePolygon,
+    syncAdjacentSplits,
+  });
+  actionRef.current = {
+    points,
+    anchor,
+    campusBoundary,
+    updatePolygonVertex,
+    insertPolygonVertex,
+    movePolygon,
+    setError,
+    syncImperativePolygon,
+    syncAdjacentSplits,
   };
+
+  const registerVertexRef = useCallback((index: number, marker: L.Marker | null) => {
+    if (marker) vertexMarkerRefs.current.set(index, marker);
+    else vertexMarkerRefs.current.delete(index);
+  }, []);
+
+  const registerSplitRef = useCallback((index: number, marker: L.Marker | null) => {
+    if (marker) splitMarkerRefs.current.set(index, marker);
+    else splitMarkerRefs.current.delete(index);
+  }, []);
+
+  const handleVertexDragStart = useCallback(() => {
+    document.body.classList.add("map-actively-dragging");
+  }, []);
+
+  const handleVertexDrag = useCallback((index: number, marker: L.Marker) => {
+    const ctx = actionRef.current;
+    const next = marker.getLatLng();
+    const nextPoint: [number, number] = [next.lat, next.lng];
+    const nextPoints = livePointsRef.current.slice();
+    nextPoints[index] = nextPoint;
+    livePointsRef.current = nextPoints;
+    if (ctx.syncImperativePolygon(nextPoints, index)) {
+      ctx.syncAdjacentSplits(nextPoints, index);
+    } else {
+      ctx.updatePolygonVertex(index, nextPoint);
+    }
+  }, []);
+
+  const handleVertexDragEnd = useCallback((index: number, marker: L.Marker) => {
+    const ctx = actionRef.current;
+    document.body.classList.remove("map-actively-dragging");
+    const next = marker.getLatLng();
+    const nextPoint: [number, number] = [next.lat, next.lng];
+    const candidatePoints = ctx.points.slice();
+    candidatePoints[index] = nextPoint;
+    if (geometryOnCampus(candidatePoints, ctx.campusBoundary)) {
+      ctx.updatePolygonVertex(index, nextPoint);
+      ctx.setError("");
+    } else {
+      livePointsRef.current = ctx.points;
+      marker.setLatLng?.(ctx.points[index]);
+      ctx.syncImperativePolygon(ctx.points, index);
+      ctx.syncAdjacentSplits(ctx.points, index);
+      ctx.setError("The building footprint must stay inside the ISU Echague campus boundary.");
+    }
+  }, []);
+
+  const handleInsertSplit = useCallback((index: number) => {
+    actionRef.current.insertPolygonVertex(index);
+  }, []);
+
+  const moveMarkerEventHandlers = useMemo(() => ({
+    dragstart: () => {
+      const ctx = actionRef.current;
+      document.body.classList.add("map-actively-dragging");
+      moveStartPointsRef.current = ctx.points;
+      moveStartAnchorRef.current = ctx.anchor;
+    },
+    drag: (event: L.LeafletEvent) => {
+      const ctx = actionRef.current;
+      const next = (event.target as L.Marker).getLatLng();
+      const basePoints = moveStartPointsRef.current ?? ctx.points;
+      const baseAnchor = moveStartAnchorRef.current ?? ctx.anchor;
+      if (!baseAnchor) return;
+      const delta: [number, number] = [next.lat - baseAnchor[0], next.lng - baseAnchor[1]];
+      const translated = translatePolygon(basePoints, delta);
+      livePointsRef.current = translated;
+      if (ctx.syncImperativePolygon(translated)) {
+        for (let idx = 0; idx < translated.length; idx += 1) {
+          vertexMarkerRefs.current.get(idx)?.setLatLng(translated[idx]);
+        }
+      } else {
+        ctx.movePolygon([next.lat, next.lng]);
+      }
+    },
+    dragend: (event: L.LeafletEvent) => {
+      const ctx = actionRef.current;
+      document.body.classList.remove("map-actively-dragging");
+      const marker = event.target as L.Marker;
+      const next = marker.getLatLng();
+      const basePoints = moveStartPointsRef.current ?? ctx.points;
+      const baseAnchor = moveStartAnchorRef.current ?? ctx.anchor;
+      if (!baseAnchor) return;
+      const delta: [number, number] = [next.lat - baseAnchor[0], next.lng - baseAnchor[1]];
+      const translated = translatePolygon(basePoints, delta);
+      moveStartPointsRef.current = null;
+      moveStartAnchorRef.current = null;
+      if (!geometryOnCampus(translated, ctx.campusBoundary)) {
+        livePointsRef.current = ctx.points;
+        marker.setLatLng?.(baseAnchor);
+        ctx.syncImperativePolygon(ctx.points);
+        for (let idx = 0; idx < ctx.points.length; idx += 1) {
+          vertexMarkerRefs.current.get(idx)?.setLatLng(ctx.points[idx]);
+        }
+      }
+      ctx.movePolygon([next.lat, next.lng]);
+    },
+  }), []);
 
   return (
     <>
@@ -280,65 +508,28 @@ export const BuildingDraftLayer = memo(function BuildingDraftLayer({ editor, mod
 
       {!isOverviewZoom && mode === "area" &&
         points.map((pt, i) => (
-          <Marker
+          <BuildingDraftVertexItem
             key={`area-pt-${i}`}
-            ref={(marker) => {
-              if (marker) vertexMarkerRefs.current.set(i, marker);
-              else vertexMarkerRefs.current.delete(i);
-            }}
-            position={pt}
-            icon={createVertexIcon(i)}
+            index={i}
+            point={pt}
+            icon={vertexIcons[i]}
             draggable={polygonInteraction === "reshape"}
-            eventHandlers={{
-              dragstart: () => {
-                document.body.classList.add("map-actively-dragging");
-              },
-              drag: (event) => {
-                const next = (event.target as L.Marker).getLatLng();
-                const nextPoint: [number, number] = [next.lat, next.lng];
-                const nextPoints = livePointsRef.current.slice();
-                nextPoints[i] = nextPoint;
-                livePointsRef.current = nextPoints;
-                if (syncImperativePolygon(nextPoints, i)) {
-                  syncAdjacentSplits(nextPoints, i);
-                } else {
-                  updatePolygonVertex(i, nextPoint);
-                }
-              },
-              dragend: (event) => {
-                document.body.classList.remove("map-actively-dragging");
-                const marker = event.target as L.Marker;
-                const next = marker.getLatLng();
-                const nextPoint: [number, number] = [next.lat, next.lng];
-                const candidatePoints = points.slice();
-                candidatePoints[i] = nextPoint;
-                if (geometryOnCampus(candidatePoints, campusBoundary)) {
-                  updatePolygonVertex(i, nextPoint);
-                  setError("");
-                } else {
-                  livePointsRef.current = points;
-                  marker.setLatLng?.(points[i]);
-                  syncImperativePolygon(points, i);
-                  syncAdjacentSplits(points, i);
-                  setError("The building footprint must stay inside the ISU Echague campus boundary.");
-                }
-              },
-            }}
+            registerRef={registerVertexRef}
+            onDragStart={handleVertexDragStart}
+            onDrag={handleVertexDrag}
+            onDragEnd={handleVertexDragEnd}
           />
         ))}
 
       {!isOverviewZoom && mode === "area" && polygonInteraction === "reshape" && points.length >= 3 && points.map((point, index) => {
         const next = points[(index + 1) % points.length];
         return (
-          <Marker
+          <BuildingDraftSplitItem
             key={`split-${index}`}
-            ref={(marker) => {
-              if (marker) splitMarkerRefs.current.set(index, marker);
-              else splitMarkerRefs.current.delete(index);
-            }}
+            index={index}
             position={[(point[0] + next[0]) / 2, (point[1] + next[1]) / 2]}
-            icon={splitIcon}
-            eventHandlers={{ click: () => insertPolygonVertex(index) }}
+            registerRef={registerSplitRef}
+            onInsert={handleInsertSplit}
           />
         );
       })}
@@ -348,48 +539,7 @@ export const BuildingDraftLayer = memo(function BuildingDraftLayer({ editor, mod
           position={anchor}
           icon={createLocationPinIcon(true)}
           draggable
-          eventHandlers={{
-            dragstart: () => {
-              document.body.classList.add("map-actively-dragging");
-              moveStartPointsRef.current = points;
-              moveStartAnchorRef.current = anchor;
-            },
-            drag: (event) => {
-              const next = (event.target as L.Marker).getLatLng();
-              const basePoints = moveStartPointsRef.current ?? points;
-              const baseAnchor = moveStartAnchorRef.current ?? anchor;
-              const delta: [number, number] = [next.lat - baseAnchor[0], next.lng - baseAnchor[1]];
-              const translated = translatePolygon(basePoints, delta);
-              livePointsRef.current = translated;
-              if (syncImperativePolygon(translated)) {
-                for (let idx = 0; idx < translated.length; idx += 1) {
-                  vertexMarkerRefs.current.get(idx)?.setLatLng(translated[idx]);
-                }
-              } else {
-                movePolygon([next.lat, next.lng]);
-              }
-            },
-            dragend: (event) => {
-              document.body.classList.remove("map-actively-dragging");
-              const marker = event.target as L.Marker;
-              const next = marker.getLatLng();
-              const basePoints = moveStartPointsRef.current ?? points;
-              const baseAnchor = moveStartAnchorRef.current ?? anchor;
-              const delta: [number, number] = [next.lat - baseAnchor[0], next.lng - baseAnchor[1]];
-              const translated = translatePolygon(basePoints, delta);
-              moveStartPointsRef.current = null;
-              moveStartAnchorRef.current = null;
-              if (!geometryOnCampus(translated, campusBoundary)) {
-                livePointsRef.current = points;
-                marker.setLatLng?.(anchor);
-                syncImperativePolygon(points);
-                for (let idx = 0; idx < points.length; idx += 1) {
-                  vertexMarkerRefs.current.get(idx)?.setLatLng(points[idx]);
-                }
-              }
-              movePolygon([next.lat, next.lng]);
-            },
-          }}
+          eventHandlers={moveMarkerEventHandlers}
         />
       )}
     </>

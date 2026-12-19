@@ -52,49 +52,15 @@ export function segmentMidpoints(coordinates: GeographicCoordinate[]): Geographi
     segmentMidpoint(start, coordinates[index + 1]));
 }
 
-function pathwayCoordinates(pathway: Pathway, nodes: RouteNode[]): GeographicCoordinate[] | null {
-  const source = nodes.find((node) => node.id === pathway.sourceNodeId);
-  const destination = nodes.find((node) => node.id === pathway.destinationNodeId);
-  return source && destination
-    ? [
-      { latitude: source.lat, longitude: source.lng },
-      ...pathway.pathPoints.map(([latitude, longitude]) => ({ latitude, longitude })),
-      { latitude: destination.lat, longitude: destination.lng },
-    ]
-    : null;
-}
+const ENDPOINT_TOLERANCE = 1e-7;
+const PARALLEL_EPSILON = 1e-12;
 
-function interiorSegmentIntersection(
-  a: GeographicCoordinate,
-  b: GeographicCoordinate,
-  c: GeographicCoordinate,
-  d: GeographicCoordinate,
-): GeographicCoordinate | null {
-  const denominator = (a.latitude - b.latitude) * (c.longitude - d.longitude)
-    - (a.longitude - b.longitude) * (c.latitude - d.latitude);
-  if (Math.abs(denominator) < 1e-12) return null;
-  const determinantAB = a.latitude * b.longitude - a.longitude * b.latitude;
-  const determinantCD = c.latitude * d.longitude - c.longitude * d.latitude;
-  const latitude = (determinantAB * (c.latitude - d.latitude)
-    - (a.latitude - b.latitude) * determinantCD) / denominator;
-  const longitude = (determinantAB * (c.longitude - d.longitude)
-    - (a.longitude - b.longitude) * determinantCD) / denominator;
-  const ratio = (point: number, start: number, end: number) => Math.abs(end - start) > 1e-12
-    ? (point - start) / (end - start)
-    : null;
-  const pathwayARatio = ratio(latitude, a.latitude, b.latitude)
-    ?? ratio(longitude, a.longitude, b.longitude);
-  const pathwayBRatio = ratio(latitude, c.latitude, d.latitude)
-    ?? ratio(longitude, c.longitude, d.longitude);
-  const endpointTolerance = 1e-7;
-  return pathwayARatio !== null && pathwayBRatio !== null
-    && pathwayARatio >= -endpointTolerance && pathwayARatio <= 1 + endpointTolerance
-    && pathwayBRatio >= -endpointTolerance && pathwayBRatio <= 1 + endpointTolerance
-    ? {
-      latitude: Object.is(latitude, -0) ? 0 : latitude,
-      longitude: Object.is(longitude, -0) ? 0 : longitude,
-    }
-    : null;
+function buildNodeMap(nodes: readonly RouteNode[]): Map<string, RouteNode> {
+  const nodeById = new Map<string, RouteNode>();
+  for (let i = 0; i < nodes.length; i += 1) {
+    nodeById.set(nodes[i].id, nodes[i]);
+  }
+  return nodeById;
 }
 
 function pathwayCoordinatesFromMap(
@@ -103,90 +69,380 @@ function pathwayCoordinatesFromMap(
 ): GeographicCoordinate[] | null {
   const source = nodeById.get(pathway.sourceNodeId);
   const destination = nodeById.get(pathway.destinationNodeId);
-  return source && destination
-    ? [
-      { latitude: source.lat, longitude: source.lng },
-      ...pathway.pathPoints.map(([latitude, longitude]) => ({ latitude, longitude })),
-      { latitude: destination.lat, longitude: destination.lng },
-    ]
-    : null;
-}
-
-function coordinatesBounds(coordinates: readonly GeographicCoordinate[]): [number, number, number, number] {
-  let minLat = Infinity;
-  let maxLat = -Infinity;
-  let minLng = Infinity;
-  let maxLng = -Infinity;
-  for (let i = 0; i < coordinates.length; i += 1) {
-    const { latitude, longitude } = coordinates[i];
-    if (latitude < minLat) minLat = latitude;
-    if (latitude > maxLat) maxLat = latitude;
-    if (longitude < minLng) minLng = longitude;
-    if (longitude > maxLng) maxLng = longitude;
+  if (!source || !destination) return null;
+  const pathPoints = pathway.pathPoints;
+  const coords: GeographicCoordinate[] = new Array(pathPoints.length + 2);
+  coords[0] = { latitude: source.lat, longitude: source.lng };
+  for (let i = 0; i < pathPoints.length; i += 1) {
+    coords[i + 1] = { latitude: pathPoints[i][0], longitude: pathPoints[i][1] };
   }
-  return [minLat, maxLat, minLng, maxLng];
+  coords[pathPoints.length + 1] = { latitude: destination.lat, longitude: destination.lng };
+  return coords;
 }
 
 export function findPathwayCrossings(pathways: Pathway[], nodes: RouteNode[]): PathwayCrossing[] {
-  const crossings: PathwayCrossing[] = [];
-  const nodeById = new Map<string, RouteNode>();
-  for (const node of nodes) nodeById.set(node.id, node);
+  const nodeById = buildNodeMap(nodes);
+  const inputLen = pathways.length;
+  const pathwayIds: string[] = new Array(inputLen);
+  const activeSources: RouteNode[] = new Array(inputLen);
+  const activeDestinations: RouteNode[] = new Array(inputLen);
+  const activePathPoints: [number, number][][] = new Array(inputLen);
+  let pathwayCount = 0;
+  let totalSegs = 0;
 
-  const prepared: {
-    id: string;
-    coordinates: GeographicCoordinate[];
-    bounds: [number, number, number, number];
-  }[] = [];
-  for (const pathway of pathways) {
+  for (let i = 0; i < inputLen; i += 1) {
+    const pathway = pathways[i];
     if (pathway.status === "Closed") continue;
-    const coordinates = pathwayCoordinatesFromMap(pathway, nodeById);
-    if (!coordinates) continue;
-    prepared.push({ id: pathway.id, coordinates, bounds: coordinatesBounds(coordinates) });
+    const source = nodeById.get(pathway.sourceNodeId);
+    if (!source) continue;
+    const destination = nodeById.get(pathway.destinationNodeId);
+    if (!destination) continue;
+
+    const pathPoints = pathway.pathPoints;
+    pathwayIds[pathwayCount] = pathway.id;
+    activeSources[pathwayCount] = source;
+    activeDestinations[pathwayCount] = destination;
+    activePathPoints[pathwayCount] = pathPoints;
+    pathwayCount += 1;
+    totalSegs += pathPoints.length + 1;
   }
 
-  const endpointTolerance = 1e-7;
-  const isRouteNodeEndpoint = (coordinates: GeographicCoordinate[], point: GeographicCoordinate) => {
-    const first = coordinates[0];
-    const last = coordinates[coordinates.length - 1];
-    return (Math.abs(first.latitude - point.latitude) < endpointTolerance && Math.abs(first.longitude - point.longitude) < endpointTolerance)
-      || (Math.abs(last.latitude - point.latitude) < endpointTolerance && Math.abs(last.longitude - point.longitude) < endpointTolerance);
-  };
+  if (pathwayCount < 2 || totalSegs < 2) return [];
 
-  for (let aIdx = 0; aIdx < prepared.length; aIdx += 1) {
-    const entryA = prepared[aIdx];
-    const [aMinLat, aMaxLat, aMinLng, aMaxLng] = entryA.bounds;
-    const coordinatesA = entryA.coordinates;
+  // Flatten all active pathway segments into typed arrays in ascending (pathwayIdx, segIdx) order.
+  const segX1 = new Float64Array(totalSegs);
+  const segY1 = new Float64Array(totalSegs);
+  const segMinLat = new Float64Array(totalSegs);
+  const segMaxLat = new Float64Array(totalSegs);
+  const segMinLng = new Float64Array(totalSegs);
+  const segMaxLng = new Float64Array(totalSegs);
+  const segDL = new Float64Array(totalSegs);
+  const segDG = new Float64Array(totalSegs);
+  const segDet = new Float64Array(totalSegs);
 
-    for (let bIdx = aIdx + 1; bIdx < prepared.length; bIdx += 1) {
-      const entryB = prepared[bIdx];
-      const [bMinLat, bMaxLat, bMinLng, bMaxLng] = entryB.bounds;
-      if (
-        aMaxLat + endpointTolerance < bMinLat
-        || bMaxLat + endpointTolerance < aMinLat
-        || aMaxLng + endpointTolerance < bMinLng
-        || bMaxLng + endpointTolerance < aMinLng
-      ) {
-        continue;
+  const pathwayStartSeg = new Int32Array(pathwayCount);
+  const pathwayEndSeg = new Int32Array(pathwayCount);
+  const pMinLat = new Float64Array(pathwayCount);
+  const pMaxLat = new Float64Array(pathwayCount);
+  const pMinLng = new Float64Array(pathwayCount);
+  const pMaxLng = new Float64Array(pathwayCount);
+  const pathwayEndpoints = new Float64Array(pathwayCount * 4);
+
+  let s = 0;
+  let maxSegPerPathway = 0;
+
+  for (let p = 0; p < pathwayCount; p += 1) {
+    const source = activeSources[p];
+    const destination = activeDestinations[p];
+    const pathPoints = activePathPoints[p];
+    const sLat = source.lat;
+    const sLng = source.lng;
+    const dLat = destination.lat;
+    const dLng = destination.lng;
+
+    const epBase = p * 4;
+    pathwayEndpoints[epBase] = sLat;
+    pathwayEndpoints[epBase + 1] = sLng;
+    pathwayEndpoints[epBase + 2] = dLat;
+    pathwayEndpoints[epBase + 3] = dLng;
+
+    pathwayStartSeg[p] = s;
+    let prevLat = sLat;
+    let prevLng = sLng;
+    let mnLat = sLat < dLat ? sLat : dLat;
+    let mxLat = sLat > dLat ? sLat : dLat;
+    let mnLng = sLng < dLng ? sLng : dLng;
+    let mxLng = sLng > dLng ? sLng : dLng;
+    const ptLen = pathPoints.length;
+    if (ptLen + 1 > maxSegPerPathway) maxSegPerPathway = ptLen + 1;
+
+    for (let j = 0; j <= ptLen; j += 1) {
+      const nextLat = j < ptLen ? pathPoints[j][0] : dLat;
+      const nextLng = j < ptLen ? pathPoints[j][1] : dLng;
+      if (j < ptLen) {
+        if (nextLat < mnLat) mnLat = nextLat;
+        else if (nextLat > mxLat) mxLat = nextLat;
+        if (nextLng < mnLng) mnLng = nextLng;
+        else if (nextLng > mxLng) mxLng = nextLng;
       }
 
-      const coordinatesB = entryB.coordinates;
+      segX1[s] = prevLat;
+      segY1[s] = prevLng;
+      segMinLat[s] = prevLat < nextLat ? prevLat : nextLat;
+      segMaxLat[s] = prevLat > nextLat ? prevLat : nextLat;
+      segMinLng[s] = prevLng < nextLng ? prevLng : nextLng;
+      segMaxLng[s] = prevLng > nextLng ? prevLng : nextLng;
+      segDL[s] = prevLat - nextLat;
+      segDG[s] = prevLng - nextLng;
+      segDet[s] = prevLat * nextLng - prevLng * nextLat;
+
+      prevLat = nextLat;
+      prevLng = nextLng;
+      s += 1;
+    }
+
+    pathwayEndSeg[p] = s;
+    pMinLat[p] = mnLat;
+    pMaxLat[p] = mxLat;
+    pMinLng[p] = mnLng;
+    pMaxLng[p] = mxLng;
+  }
+
+  // Sweep-and-prune pathways along whichever axis minimizes expected 1D interval overlap.
+  let globalMinLat = Infinity;
+  let globalMaxLat = -Infinity;
+  let globalMinLng = Infinity;
+  let globalMaxLng = -Infinity;
+  let sumLatSpan = 0;
+  let sumLngSpan = 0;
+  for (let p = 0; p < pathwayCount; p += 1) {
+    if (pMinLat[p] < globalMinLat) globalMinLat = pMinLat[p];
+    if (pMaxLat[p] > globalMaxLat) globalMaxLat = pMaxLat[p];
+    if (pMinLng[p] < globalMinLng) globalMinLng = pMinLng[p];
+    if (pMaxLng[p] > globalMaxLng) globalMaxLng = pMaxLng[p];
+    sumLatSpan += pMaxLat[p] - pMinLat[p];
+    sumLngSpan += pMaxLng[p] - pMinLng[p];
+  }
+  const latSpan = globalMaxLat - globalMinLat;
+  const lngSpan = globalMaxLng - globalMinLng;
+  const sweepByLat = latSpan > 0 && (lngSpan <= 0 || (sumLatSpan / latSpan) < (sumLngSpan / lngSpan));
+  const sweepMin = sweepByLat ? pMinLat : pMinLng;
+  const sweepMax = sweepByLat ? pMaxLat : pMaxLng;
+  const otherMin = sweepByLat ? pMinLng : pMinLat;
+  const otherMax = sweepByLat ? pMaxLng : pMaxLat;
+
+  const order = new Int32Array(pathwayCount);
+  for (let p = 0; p < pathwayCount; p += 1) order[p] = p;
+  order.sort((a, b) => (sweepMin[a] - sweepMin[b]) || (a - b));
+
+  // Linked lists of hits per pathwayA index so final output is emitted in exact (pA, pB) order.
+  const hitHead = new Int32Array(pathwayCount);
+  hitHead.fill(-1);
+  const hitNext: number[] = [];
+  const hitPB: number[] = [];
+  const hitLat: number[] = [];
+  const hitLng: number[] = [];
+  const cand1 = new Int32Array(maxSegPerPathway);
+  const cand2 = new Int32Array(maxSegPerPathway);
+
+  for (let i = 0; i < pathwayCount - 1; i += 1) {
+    const p1 = order[i];
+    const limitSweep = sweepMax[p1] + ENDPOINT_TOLERANCE;
+    const p1OtherMin = otherMin[p1] - ENDPOINT_TOLERANCE;
+    const p1OtherMax = otherMax[p1] + ENDPOINT_TOLERANCE;
+    const p1MinLat = pMinLat[p1];
+    const p1MaxLat = pMaxLat[p1];
+    const p1MinLng = pMinLng[p1];
+    const p1MaxLng = pMaxLng[p1];
+    const start1 = pathwayStartSeg[p1];
+    const end1 = pathwayEndSeg[p1];
+
+    for (let j = i + 1; j < pathwayCount; j += 1) {
+      const p2 = order[j];
+      if (sweepMin[p2] > limitSweep) break;
+      if (otherMax[p2] < p1OtherMin || otherMin[p2] > p1OtherMax) continue;
+
+      // Narrow both pathways' segments to their mutual AABB overlap before testing pairs.
+      const ovMinLat = (p1MinLat > pMinLat[p2] ? p1MinLat : pMinLat[p2]) - ENDPOINT_TOLERANCE;
+      const ovMaxLat = (p1MaxLat < pMaxLat[p2] ? p1MaxLat : pMaxLat[p2]) + ENDPOINT_TOLERANCE;
+      const ovMinLng = (p1MinLng > pMinLng[p2] ? p1MinLng : pMinLng[p2]) - ENDPOINT_TOLERANCE;
+      const ovMaxLng = (p1MaxLng < pMaxLng[p2] ? p1MaxLng : pMaxLng[p2]) + ENDPOINT_TOLERANCE;
+
+      let n1 = 0;
+      for (let s1 = start1; s1 < end1; s1 += 1) {
+        if (
+          segMaxLat[s1] < ovMinLat
+          || segMinLat[s1] > ovMaxLat
+          || segMaxLng[s1] < ovMinLng
+          || segMinLng[s1] > ovMaxLng
+        ) {
+          continue;
+        }
+        cand1[n1] = s1;
+        n1 += 1;
+      }
+      if (n1 === 0) continue;
+
+      const start2 = pathwayStartSeg[p2];
+      const end2 = pathwayEndSeg[p2];
+      let n2 = 0;
+      for (let s2 = start2; s2 < end2; s2 += 1) {
+        if (
+          segMaxLat[s2] < ovMinLat
+          || segMinLat[s2] > ovMaxLat
+          || segMaxLng[s2] < ovMinLng
+          || segMinLng[s2] > ovMaxLng
+        ) {
+          continue;
+        }
+        cand2[n2] = s2;
+        n2 += 1;
+      }
+      if (n2 === 0) continue;
+
+      // Always test pA < pB in ascending (sA, sB) order so the first crossing matches reference semantics.
+      let pA: number;
+      let pB: number;
+      let arrA: Int32Array;
+      let lenA: number;
+      let arrB: Int32Array;
+      let lenB: number;
+      if (p1 < p2) {
+        pA = p1;
+        pB = p2;
+        arrA = cand1;
+        lenA = n1;
+        arrB = cand2;
+        lenB = n2;
+      } else {
+        pA = p2;
+        pB = p1;
+        arrA = cand2;
+        lenA = n2;
+        arrB = cand1;
+        lenB = n1;
+      }
+
+      const epA = pA * 4;
+      const aEp0 = pathwayEndpoints[epA];
+      const aEp1 = pathwayEndpoints[epA + 1];
+      const aEp2 = pathwayEndpoints[epA + 2];
+      const aEp3 = pathwayEndpoints[epA + 3];
+      const epB = pB * 4;
+      const bEp0 = pathwayEndpoints[epB];
+      const bEp1 = pathwayEndpoints[epB + 1];
+      const bEp2 = pathwayEndpoints[epB + 2];
+      const bEp3 = pathwayEndpoints[epB + 3];
+
       let found = false;
-      for (let aIndex = 0; aIndex < coordinatesA.length - 1 && !found; aIndex += 1) {
-        for (let bIndex = 0; bIndex < coordinatesB.length - 1; bIndex += 1) {
-          const point = interiorSegmentIntersection(
-            coordinatesA[aIndex], coordinatesA[aIndex + 1],
-            coordinatesB[bIndex], coordinatesB[bIndex + 1],
-          );
-          if (point) {
-            if (isRouteNodeEndpoint(coordinatesA, point) || isRouteNodeEndpoint(coordinatesB, point)) continue;
-            crossings.push({ pathwayAId: entryA.id, pathwayBId: entryB.id, point });
-            found = true;
-            break;
+      for (let ia = 0; ia < lenA && !found; ia += 1) {
+        const sA = arrA[ia];
+        const aMinLatTol = segMinLat[sA] - ENDPOINT_TOLERANCE;
+        const aMaxLatTol = segMaxLat[sA] + ENDPOINT_TOLERANCE;
+        const aMinLngTol = segMinLng[sA] - ENDPOINT_TOLERANCE;
+        const aMaxLngTol = segMaxLng[sA] + ENDPOINT_TOLERANCE;
+        const aLat = segX1[sA];
+        const aLng = segY1[sA];
+        const dABLat = segDL[sA];
+        const dABLng = segDG[sA];
+        const abLatValid = Math.abs(dABLat) > PARALLEL_EPSILON;
+        const abLngValid = Math.abs(dABLng) > PARALLEL_EPSILON;
+        if (!abLatValid && !abLngValid) continue;
+        const detAB = segDet[sA];
+
+        for (let ib = 0; ib < lenB; ib += 1) {
+          const sB = arrB[ib];
+          if (
+            segMaxLat[sB] < aMinLatTol
+            || segMinLat[sB] > aMaxLatTol
+            || segMaxLng[sB] < aMinLngTol
+            || segMinLng[sB] > aMaxLngTol
+          ) {
+            continue;
           }
+
+          const dCDLat = segDL[sB];
+          const dCDLng = segDG[sB];
+          const denominator = dABLat * dCDLng - dABLng * dCDLat;
+          if (Math.abs(denominator) < PARALLEL_EPSILON) continue;
+
+          const detCD = segDet[sB];
+          const cLat = segX1[sB];
+          const cLng = segY1[sB];
+          const cdLatValid = Math.abs(dCDLat) > PARALLEL_EPSILON;
+          const cdLngValid = Math.abs(dCDLng) > PARALLEL_EPSILON;
+          if (!cdLatValid && !cdLngValid) continue;
+
+          let rawLat = 0;
+          let rawLng = 0;
+          let haveLat = false;
+          let haveLng = false;
+
+          if (abLatValid) {
+            rawLat = (detAB * dCDLat - dABLat * detCD) / denominator;
+            haveLat = true;
+            const ratioA = (aLat - rawLat) / dABLat;
+            if (ratioA < -ENDPOINT_TOLERANCE || ratioA > 1 + ENDPOINT_TOLERANCE) continue;
+          } else {
+            rawLng = (detAB * dCDLng - dABLng * detCD) / denominator;
+            haveLng = true;
+            const ratioA = (aLng - rawLng) / dABLng;
+            if (ratioA < -ENDPOINT_TOLERANCE || ratioA > 1 + ENDPOINT_TOLERANCE) continue;
+          }
+
+          if (cdLatValid) {
+            if (!haveLat) {
+              rawLat = (detAB * dCDLat - dABLat * detCD) / denominator;
+              haveLat = true;
+            }
+            const ratioB = (cLat - rawLat) / dCDLat;
+            if (ratioB < -ENDPOINT_TOLERANCE || ratioB > 1 + ENDPOINT_TOLERANCE) continue;
+          } else {
+            if (!haveLng) {
+              rawLng = (detAB * dCDLng - dABLng * detCD) / denominator;
+              haveLng = true;
+            }
+            const ratioB = (cLng - rawLng) / dCDLng;
+            if (ratioB < -ENDPOINT_TOLERANCE || ratioB > 1 + ENDPOINT_TOLERANCE) continue;
+          }
+
+          if (!haveLat) rawLat = (detAB * dCDLat - dABLat * detCD) / denominator;
+          if (!haveLng) rawLng = (detAB * dCDLng - dABLng * detCD) / denominator;
+
+          const latitude = Object.is(rawLat, -0) ? 0 : rawLat;
+          const longitude = Object.is(rawLng, -0) ? 0 : rawLng;
+          if (
+            (Math.abs(aEp0 - latitude) < ENDPOINT_TOLERANCE && Math.abs(aEp1 - longitude) < ENDPOINT_TOLERANCE)
+            || (Math.abs(aEp2 - latitude) < ENDPOINT_TOLERANCE && Math.abs(aEp3 - longitude) < ENDPOINT_TOLERANCE)
+            || (Math.abs(bEp0 - latitude) < ENDPOINT_TOLERANCE && Math.abs(bEp1 - longitude) < ENDPOINT_TOLERANCE)
+            || (Math.abs(bEp2 - latitude) < ENDPOINT_TOLERANCE && Math.abs(bEp3 - longitude) < ENDPOINT_TOLERANCE)
+          ) {
+            continue;
+          }
+
+          const hitId = hitPB.length;
+          hitNext.push(hitHead[pA]);
+          hitHead[pA] = hitId;
+          hitPB.push(pB);
+          hitLat.push(latitude);
+          hitLng.push(longitude);
+          found = true;
+          break;
         }
       }
     }
   }
+
+  const hitCount = hitPB.length;
+  if (hitCount === 0) return [];
+  const crossings: PathwayCrossing[] = new Array(hitCount);
+  const bucket: number[] = [];
+  let out = 0;
+
+  for (let pA = 0; pA < pathwayCount - 1; pA += 1) {
+    let cur = hitHead[pA];
+    if (cur === -1) continue;
+    bucket.length = 0;
+    while (cur !== -1) {
+      bucket.push(cur);
+      cur = hitNext[cur];
+    }
+    if (bucket.length > 1) bucket.sort((a, b) => hitPB[a] - hitPB[b]);
+    const pathwayAId = pathwayIds[pA];
+    for (let k = 0; k < bucket.length; k += 1) {
+      const id = bucket[k];
+      crossings[out] = {
+        pathwayAId,
+        pathwayBId: pathwayIds[hitPB[id]],
+        point: {
+          latitude: hitLat[id],
+          longitude: hitLng[id],
+        },
+      };
+      out += 1;
+    }
+  }
+
   return crossings;
 }
 
@@ -195,7 +451,7 @@ function splitPathPoints(
   nodes: RouteNode[],
   point: GeographicCoordinate,
 ): { before: [number, number][]; after: [number, number][] } {
-  const coordinates = pathwayCoordinates(pathway, nodes);
+  const coordinates = pathwayCoordinatesFromMap(pathway, buildNodeMap(nodes));
   if (!coordinates) return { before: [] as [number, number][], after: [] as [number, number][] };
   let closestSegmentIndex = 0;
   let closestDistance = Number.POSITIVE_INFINITY;

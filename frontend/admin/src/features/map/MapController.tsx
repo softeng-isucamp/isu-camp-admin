@@ -24,31 +24,34 @@ export function MapController({
   onMapClickRef.current = onMapClick;
   const onViewportChangeRef = useRef(onViewportChange);
   onViewportChangeRef.current = onViewportChange;
+  const lastViewportKeyRef = useRef<string | null>(null);
   const initialFitDoneRef = useRef(false);
+
+  const emitViewportChange = useMemo(() => () => {
+    if (typeof map.getBounds !== "function" || typeof map.getZoom !== "function") return;
+    const bounds = map.getBounds();
+    const zoom = map.getZoom();
+    const key = bounds && typeof bounds.getSouth === "function"
+      ? `${bounds.getSouth()},${bounds.getNorth()},${bounds.getWest()},${bounds.getEast()},${zoom}`
+      : `null,${zoom}`;
+    if (key === lastViewportKeyRef.current) return;
+    lastViewportKeyRef.current = key;
+    onViewportChangeRef.current?.(bounds, zoom);
+  }, [map]);
 
   const mapEvents = useMemo(() => ({
     click: (e: L.LeafletMouseEvent) => {
       onMapClickRef.current([e.latlng.lat, e.latlng.lng]);
     },
-    moveend: () => {
-      if (typeof map.getBounds === "function" && typeof map.getZoom === "function") {
-        onViewportChangeRef.current?.(map.getBounds(), map.getZoom());
-      }
-    },
-    zoomend: () => {
-      if (typeof map.getBounds === "function" && typeof map.getZoom === "function") {
-        onViewportChangeRef.current?.(map.getBounds(), map.getZoom());
-      }
-    },
-  }), [map]);
+    moveend: emitViewportChange,
+    zoomend: emitViewportChange,
+  }), [emitViewportChange]);
 
   useMapEvents(mapEvents);
 
   useEffect(() => {
-    if (typeof map.getBounds === "function" && typeof map.getZoom === "function") {
-      onViewportChangeRef.current?.(map.getBounds(), map.getZoom());
-    }
-  }, [map]);
+    emitViewportChange();
+  }, [emitViewportChange]);
 
   useEffect(() => {
     if (flyTarget) {

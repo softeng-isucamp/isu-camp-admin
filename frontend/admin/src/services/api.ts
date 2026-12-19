@@ -220,6 +220,8 @@ const persistedLocationTypes: Partial<Record<number, Location["type"]>> = {
   5: "Restroom",
 };
 const locationStatuses = ["Active", "Inactive", "Open", "Closed", "Unknown"] as const;
+const locationStatusSet: ReadonlySet<unknown> = new Set(locationStatuses);
+const pathwayAllowedModesSet: ReadonlySet<string> = new Set(PATHWAY_ALLOWED_MODES);
 
 export const normalizeBackendLocation = (raw: BackendLocation): Location => {
   const id = raw.id ?? raw.location_id;
@@ -231,7 +233,7 @@ export const normalizeBackendLocation = (raw: BackendLocation): Location => {
   }
   const typeFields = placeFieldsFromBackendType(rawType);
   const status = raw.status ?? "Active";
-  if (!locationStatuses.includes(status as typeof locationStatuses[number])) throw new InvalidResponseError("Backend returned an invalid location status.");
+  if (!locationStatusSet.has(status)) throw new InvalidResponseError("Backend returned an invalid location status.");
   const lat = raw.lat === null || raw.lat === undefined ? null : Number(raw.lat);
   const lng = raw.lng === null || raw.lng === undefined ? null : Number(raw.lng);
   if ((lat !== null && (!Number.isFinite(lat) || lat < -90 || lat > 90)) ||
@@ -253,10 +255,18 @@ export const normalizeBackendLocation = (raw: BackendLocation): Location => {
   if (raw.floor != null) normalized.floor = String(raw.floor);
   if (raw.function != null || raw.description != null) normalized.function = String(raw.function ?? raw.description);
   if (raw.keywords != null) normalized.keywords = String(raw.keywords);
-  if (Array.isArray(raw.polygonCoordinates) && raw.polygonCoordinates.every((point) =>
-    Array.isArray(point) && point.length === 2 && point.every((coordinate) => typeof coordinate === "number"),
-  )) {
-    normalized.polygonCoordinates = raw.polygonCoordinates.map(([lat, lng]) => [lat, lng]);
+  if (Array.isArray(raw.polygonCoordinates)) {
+    const coords: [number, number][] = new Array(raw.polygonCoordinates.length);
+    let valid = true;
+    for (let i = 0; i < raw.polygonCoordinates.length; i += 1) {
+      const point = raw.polygonCoordinates[i];
+      if (!Array.isArray(point) || point.length !== 2 || typeof point[0] !== "number" || typeof point[1] !== "number") {
+        valid = false;
+        break;
+      }
+      coords[i] = [point[0], point[1]];
+    }
+    if (valid) normalized.polygonCoordinates = coords;
   }
   if (Object.prototype.hasOwnProperty.call(raw, "hasPhoto")) normalized.hasPhoto = raw.hasPhoto === true;
   return normalized;
@@ -402,14 +412,25 @@ type BackendMapBuilding = {
 };
 
 const normalizeMapPoints = (raw: unknown, label: string): [number, number][] => {
-  if (!Array.isArray(raw) || !raw.every((point) =>
-    Array.isArray(point)
-    && point.length === 2
-    && point.every((coordinate) => typeof coordinate === "number" && Number.isFinite(coordinate)),
-  )) {
+  if (!Array.isArray(raw)) {
     throw new InvalidResponseError(`Backend returned malformed ${label} geometry.`);
   }
-  return raw.map(([lat, lng]) => [lat, lng]);
+  const points: [number, number][] = new Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    const point = raw[i];
+    if (
+      !Array.isArray(point)
+      || point.length !== 2
+      || typeof point[0] !== "number"
+      || !Number.isFinite(point[0])
+      || typeof point[1] !== "number"
+      || !Number.isFinite(point[1])
+    ) {
+      throw new InvalidResponseError(`Backend returned malformed ${label} geometry.`);
+    }
+    points[i] = [point[0], point[1]];
+  }
+  return points;
 };
 
 export const normalizeBackendMapBuilding = (raw: BackendMapBuilding): Building => {
@@ -421,7 +442,7 @@ export const normalizeBackendMapBuilding = (raw: BackendMapBuilding): Building =
     throw new InvalidResponseError("Backend returned a malformed building record.");
   }
   const status = raw.status ?? "Active";
-  if (!locationStatuses.includes(status as typeof locationStatuses[number])) {
+  if (!locationStatusSet.has(status)) {
     throw new InvalidResponseError("Backend returned an invalid building status.");
   }
   return {
@@ -447,20 +468,44 @@ const normalizeBackendRouteNode = (raw: BackendRouteNode): RouteNode => {
   };
 };
 
-const normalizeBackendPathway = (raw: BackendPathway, points: BackendPathPoint[]): Pathway => ({
-  id: String(raw.pathway_id),
-  name: raw.name?.trim() || `Pathway ${raw.pathway_id}`,
-  sourceNodeId: String(raw.source_node_id),
-  destinationNodeId: String(raw.destination_node_id),
-  shade: raw.shade === "Fully Shaded" || raw.shade === "Mostly Shaded" || raw.shade === "Partial Shade" || raw.shade === "Unshaded" || raw.shade === "Unknown"
-    ? raw.shade
-    : raw.shaded ? "Fully Shaded" : "Unshaded",
-  type: normalizePathwayWayType(raw.path_type) === "Unknown" ? "Walkway" : normalizePathwayWayType(raw.path_type),
-  direction: raw.direction === "Two-way" || raw.direction === "One-way" || raw.direction === "Unknown" ? raw.direction : "Unknown",
-  status: String(raw.status).toLowerCase() === "active" ? "Active" : "Closed",
-  allowedModes: (raw.allowed_modes?.length ? raw.allowed_modes : ["Walking"]).filter((mode): mode is "Walking" | "Vehicle" => PATHWAY_ALLOWED_MODES.includes(mode as "Walking" | "Vehicle")),
-  pathPoints: points.filter((point) => point.pathway_id === raw.pathway_id).sort((a, b) => a.sequence_no - b.sequence_no).map((point) => [point.latitude, point.longitude]),
-});
+const normalizeBackendPathway = (
+  raw: BackendPathway,
+  points: BackendPathPoint[],
+  preGroupedPoints?: BackendPathPoint[],
+): Pathway => {
+  const pathwayPoints = preGroupedPoints ?? points.filter((point) => point.pathway_id === raw.pathway_id);
+  let sorted = true;
+  for (let i = 1; i < pathwayPoints.length; i += 1) {
+    if (pathwayPoints[i].sequence_no < pathwayPoints[i - 1].sequence_no) {
+      sorted = false;
+      break;
+    }
+  }
+  const orderedPoints = sorted
+    ? pathwayPoints
+    : (preGroupedPoints ? [...pathwayPoints] : pathwayPoints).sort((a, b) => a.sequence_no - b.sequence_no);
+  const pathPoints: [number, number][] = new Array(orderedPoints.length);
+  for (let i = 0; i < orderedPoints.length; i += 1) {
+    pathPoints[i] = [orderedPoints[i].latitude, orderedPoints[i].longitude];
+  }
+  const wayType = normalizePathwayWayType(raw.path_type);
+  return {
+    id: String(raw.pathway_id),
+    name: raw.name?.trim() || `Pathway ${raw.pathway_id}`,
+    sourceNodeId: String(raw.source_node_id),
+    destinationNodeId: String(raw.destination_node_id),
+    shade: raw.shade === "Fully Shaded" || raw.shade === "Mostly Shaded" || raw.shade === "Partial Shade" || raw.shade === "Unshaded" || raw.shade === "Unknown"
+      ? raw.shade
+      : raw.shaded ? "Fully Shaded" : "Unshaded",
+    type: wayType === "Unknown" ? "Walkway" : wayType,
+    direction: raw.direction === "Two-way" || raw.direction === "One-way" || raw.direction === "Unknown" ? raw.direction : "Unknown",
+    status: String(raw.status).toLowerCase() === "active" ? "Active" : "Closed",
+    allowedModes: (raw.allowed_modes?.length ? raw.allowed_modes : ["Walking"]).filter(
+      (mode): mode is "Walking" | "Vehicle" => pathwayAllowedModesSet.has(mode),
+    ),
+    pathPoints,
+  };
+};
 
 const serializePathway = (pathway: Omit<Pathway, "id">) => ({
   name: pathway.name,
@@ -559,6 +604,15 @@ const unreadableReply = (response: Response): RequestError =>
     ? new InvalidResponseError(`HTTP ${response.status} reply was not JSON.`)
     : new RequestError([502, 503, 504].includes(response.status) ? "network" : "server", { status: response.status, detail: `HTTP ${response.status} reply was not JSON.` });
 
+const hasNonWhitespace = (text: string): boolean => {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 32 || code === 10 || code === 13 || code === 9 || code === 11 || code === 12) continue;
+    if (code < 128 || /\S/.test(text[i])) return true;
+  }
+  return false;
+};
+
 const apiJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
   const isMultipart = typeof FormData !== "undefined" && init?.body instanceof FormData;
   const response = await sendRequest(`${API_URL}${path}`, {
@@ -577,7 +631,7 @@ const apiJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
   });
   let data: T & FailureBody | null = null;
   try {
-    data = text.trim() ? JSON.parse(text) : null;
+    data = hasNonWhitespace(text) ? JSON.parse(text) : null;
   } catch {
     if (response.ok) throw unreadableReply(response);
   }
@@ -1778,8 +1832,9 @@ export const services: Services = {
         if (list) list.push(point);
         else pointsByPathway.set(point.pathway_id, [point]);
       }
+      const emptyPoints: BackendPathPoint[] = [];
       return pathwayResponse.pathways.map((pathway) =>
-        normalizeBackendPathway(pathway, pointsByPathway.get(pathway.pathway_id) ?? []),
+        normalizeBackendPathway(pathway, emptyPoints, pointsByPathway.get(pathway.pathway_id) ?? emptyPoints),
       );
     },
 

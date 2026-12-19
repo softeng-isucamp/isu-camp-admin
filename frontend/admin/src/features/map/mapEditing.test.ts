@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Building, Pathway, RouteNode } from "../../types";
-import { pathwayWithSuggestedName, polygonCentroid, polygonFeatureAnchor, polygonSelfIntersects, suggestedPathwayName, translatePolygon, validatePathwayDraft, validateRouteNodeDraft } from "./mapEditing";
+import type { Building, Location, Pathway, RouteNode } from "../../types";
+import { locationIdentityKey } from "../../lib/locationPolicy";
+import { overlayChanges, pathwayWithSuggestedName, polygonCentroid, polygonFeatureAnchor, polygonSelfIntersects, suggestedPathwayName, translatePolygon, validatePathwayDraft, validateRouteNodeDraft } from "./mapEditing";
 import { pointInPolygon } from "./campusBoundary";
 
 const node = (overrides: Partial<RouteNode> = {}): RouteNode => ({
@@ -77,5 +78,18 @@ describe("map draft review", () => {
       { field: "allowedModes", message: "Walkways cannot allow Vehicle mode." },
     ]);
     expect(validatePathwayDraft(pathway({ type: "Road", allowedModes: ["Walking", "Vehicle"] }), nodes)).toEqual([]);
+  });
+  it("preserves both Place and Room records sharing an id when overlaying with locationIdentityKey", () => {
+    const place: Location = {
+      id: "5", name: "Main Hall", code: "MH", type: "Place", classification: "College",
+      parentId: null, status: "Active", lat: 16.72, lng: 121.69, positioned: true,
+    };
+    const room: Location = {
+      id: "5", name: "Room 101", code: "RM-101", type: "Room",
+      parentId: "5", status: "Active", lat: null, lng: null, positioned: false,
+    };
+    const updatedRoom: Location = { ...room, lat: 16.7201, lng: 121.6901, positioned: true };
+    const merged = overlayChanges([place, room], [updatedRoom], locationIdentityKey);
+    expect(merged).toEqual([place, updatedRoom]);
   });
 });

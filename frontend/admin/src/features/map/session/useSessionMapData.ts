@@ -4,6 +4,11 @@ import { canContainLocations, isLocationContainer, isPlace, locationIdentityKey,
 import { overlayChanges } from "../mapEditing";
 import type { MapOverlay } from "./useMapOverlay";
 
+const EMPTY_LOCATIONS: Location[] = [];
+const EMPTY_NODES: RouteNode[] = [];
+const EMPTY_BUILDINGS: Building[] = [];
+const nameCollator = new Intl.Collator();
+
 interface SessionMapDataSource {
   buildings: Building[];
   locations: Location[];
@@ -21,18 +26,29 @@ export function useSessionMapData(
   locationDirectory: Location[] | undefined,
   overlay: MapOverlay,
 ) {
-  const directoryLocations = data?.locations || [];
-  const directoryNodes = data?.nodes || [];
-  const currentLocations = useMemo(() => overlayChanges(directoryLocations, overlay.locations), [directoryLocations, overlay.locations]);
+  const directoryLocations = data?.locations ?? EMPTY_LOCATIONS;
+  const directoryNodes = data?.nodes ?? EMPTY_NODES;
+  const directoryBuildings = data?.buildings ?? EMPTY_BUILDINGS;
+  const currentLocations = useMemo(
+    () => overlayChanges(directoryLocations, overlay.locations, locationIdentityKey),
+    [directoryLocations, overlay.locations],
+  );
   const buildingContentLocations = useMemo(() => {
-    const locationsById = new Map((locationDirectory ?? []).map((location) => [locationIdentityKey(location), location]));
+    if (
+      locationDirectory === undefined
+      || (locationDirectory === directoryLocations && overlay.locations.length === 0)
+    ) {
+      return currentLocations;
+    }
+    const locationsById = new Map<string, Location>();
+    for (const location of locationDirectory) locationsById.set(locationIdentityKey(location), location);
     for (const location of currentLocations) locationsById.set(locationIdentityKey(location), location);
     return Array.from(locationsById.values());
-  }, [currentLocations, locationDirectory]);
+  }, [currentLocations, directoryLocations, locationDirectory, overlay.locations.length]);
   const currentNodes = useMemo(() => overlayChanges(directoryNodes, overlay.nodes), [directoryNodes, overlay.nodes]);
   const sessionBuildings = useMemo(() => {
-    return overlayChanges(data?.buildings || [], overlay.buildings);
-  }, [data?.buildings, overlay.buildings]);
+    return overlayChanges(directoryBuildings, overlay.buildings);
+  }, [directoryBuildings, overlay.buildings]);
   const allSessionBuildings = useMemo(() => {
     const buildingMap = new Map<string, Building>();
     for (const loc of currentLocations) {
@@ -58,24 +74,26 @@ export function useSessionMapData(
   }, [currentLocations, sessionBuildings]);
   const buildingAssociationOptions = useMemo(() => {
     const buildingMap = new Map<string, Building>();
-    for (const location of locationDirectory ?? []) {
-      if (!isLocationContainer(location)) continue;
-      buildingMap.set(location.id, {
-        id: location.id,
-        name: location.name,
-        code: location.code,
-        classification: placeClassificationOf(location),
-        status: location.status,
-        source: location.source,
-        points: [],
-      });
+    if (locationDirectory) {
+      for (const location of locationDirectory) {
+        if (!isLocationContainer(location)) continue;
+        buildingMap.set(location.id, {
+          id: location.id,
+          name: location.name,
+          code: location.code,
+          classification: placeClassificationOf(location),
+          status: location.status,
+          source: location.source,
+          points: [],
+        });
+      }
     }
     for (const building of allSessionBuildings) {
       if (!canContainLocations(placeClassificationOf(building))) continue;
       const existing = buildingMap.get(building.id);
       buildingMap.set(building.id, { ...existing, ...building, classification: placeClassificationOf(building) });
     }
-    return Array.from(buildingMap.values()).sort((left, right) => left.name.localeCompare(right.name));
+    return Array.from(buildingMap.values()).sort((left, right) => nameCollator.compare(left.name, right.name));
   }, [allSessionBuildings, locationDirectory]);
 
   return {

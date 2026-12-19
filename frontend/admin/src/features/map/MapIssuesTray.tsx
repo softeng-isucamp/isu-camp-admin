@@ -1,6 +1,12 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { MAP_ISSUE_GROUPS, type MapIssue } from "./session/mapIssues";
 import { usePermissions } from "../auth/usePermissions";
+
+const INITIAL_VISIBLE_PER_GROUP = 80;
+const VISIBLE_BATCH_SIZE = 100;
+const ALERT_KINDS: ReadonlySet<MapIssue["kind"]> = new Set(
+  MAP_ISSUE_GROUPS.filter((group) => group.severity === "alert").map((group) => group.kind),
+);
 
 interface MapIssuesTrayProps {
   issues: MapIssue[];
@@ -38,7 +44,7 @@ function LocateIcon() {
  * Renders into the editor's bottom-left grid: the tray fills row 1 above the legend, and the pill
  * sits in row 2 beside the legend (column 2).
  */
-export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInspector = false }: MapIssuesTrayProps) {
+export const MapIssuesTray = memo(function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInspector = false }: MapIssuesTrayProps) {
   const { can } = usePermissions();
   // The administrator's own choice (and search) survive an inspector opening; it only hides the tray meanwhile.
   const [chosenOpen, setChosenOpen] = useState(false);
@@ -54,18 +60,29 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
   };
   // Explicit user toggles; groups without an entry start open for alerts and closed for info.
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const [visibleCounts, setVisibleCounts] = useState<Record<string, number>>({});
   const [query, setQuery] = useState("");
   const searchId = useId();
   const activeRow = useRef<HTMLLIElement | null>(null);
 
-  const trimmed = query.trim().toLowerCase();
-  const matching = useMemo(() => trimmed
-    ? issues.filter((issue) => issue.title.toLowerCase().includes(trimmed) || (issue.identifier ?? "").toLowerCase().includes(trimmed))
-    : issues, [issues, trimmed]);
-  const groups = useMemo(() => MAP_ISSUE_GROUPS
-    .map((group) => ({ ...group, issues: matching.filter((issue) => issue.kind === group.kind) }))
-    .filter((group) => group.issues.length > 0), [matching]);
-  const activeKind = issues.find((issue) => issue.id === activeIssueId)?.kind;
+  const hasAlert = useMemo(() => issues.some((issue) => ALERT_KINDS.has(issue.kind)), [issues]);
+  const trimmed = open ? query.trim().toLowerCase() : "";
+  const matching = useMemo(() => {
+    if (!open) return [];
+    return trimmed
+      ? issues.filter((issue) => issue.title.toLowerCase().includes(trimmed) || (issue.identifier ?? "").toLowerCase().includes(trimmed))
+      : issues;
+  }, [open, issues, trimmed]);
+  const groups = useMemo(() => {
+    if (!open) return [];
+    return MAP_ISSUE_GROUPS
+      .map((group) => ({ ...group, issues: matching.filter((issue) => issue.kind === group.kind) }))
+      .filter((group) => group.issues.length > 0);
+  }, [open, matching]);
+  const activeKind = useMemo(
+    () => (open && activeIssueId ? issues.find((issue) => issue.id === activeIssueId)?.kind : undefined),
+    [open, issues, activeIssueId],
+  );
   // A search shows its matches rather than hiding them behind a collapsed group.
   const isExpanded = (group: (typeof groups)[number]) => toggled[group.kind] ?? (Boolean(trimmed) || group.severity === "alert" || group.kind === activeKind);
 
@@ -74,7 +91,6 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
   }, [open, activeIssueId, toggled]);
 
   if (issues.length === 0) return null;
-  const hasAlert = groups.some((group) => group.severity === "alert");
 
   return (
     <>
@@ -120,6 +136,12 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
             {groups.map((group) => {
               const expanded = isExpanded(group);
               const alert = group.severity === "alert";
+              const baseLimit = visibleCounts[group.kind] ?? INITIAL_VISIBLE_PER_GROUP;
+              const activeIndex = activeIssueId ? group.issues.findIndex((issue) => issue.id === activeIssueId) : -1;
+              const limit = activeIndex >= baseLimit ? activeIndex + 1 : baseLimit;
+              const visibleIssues = group.issues.length > limit ? group.issues.slice(0, limit) : group.issues;
+              const remainingCount = group.issues.length - visibleIssues.length;
+              const nextBatch = Math.min(remainingCount, VISIBLE_BATCH_SIZE);
               return (
                 <div key={group.kind} className="mb-1 last:mb-0">
                   <button
@@ -138,7 +160,7 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
                     <>
                       <p className="px-2 pb-0.5 pl-9 text-[11px] font-medium text-[#526359]">{group.note}</p>
                       <ul className="mt-1 flex flex-col gap-1 pl-2">
-                        {group.issues.map((issue) => {
+                        {visibleIssues.map((issue) => {
                           const active = issue.id === activeIssueId;
                           // A fix creates geometry (Create Junction), so it needs Add; the row still focuses the issue.
                           const fix = can("add") ? issue.action : undefined;
@@ -190,6 +212,17 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
                           );
                         })}
                       </ul>
+                      {remainingCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setVisibleCounts((current) => ({ ...current, [group.kind]: limit + VISIBLE_BATCH_SIZE }))}
+                          className="mt-1 ml-2 w-[calc(100%-0.5rem)] rounded-xl border border-[#dfe8e2] bg-white/70 px-3 py-2 text-center text-[11px] font-bold text-[#005931] hover:bg-[#edf3ef] press"
+                        >
+                          {nextBatch < remainingCount
+                            ? `Show ${nextBatch} more (${remainingCount} remaining)`
+                            : `Show ${remainingCount} more`}
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
@@ -215,4 +248,4 @@ export function MapIssuesTray({ issues, activeIssueId, onFocusIssue, yieldToInsp
       </button>
     </>
   );
-}
+});

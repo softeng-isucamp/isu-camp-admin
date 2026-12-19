@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
 import { MapContainer } from "react-leaflet";
 import L from "leaflet";
 import { useQueryClient } from "@tanstack/react-query";
@@ -58,8 +58,12 @@ import { useLocationDetailsSave } from "./location/useLocationDetailsSave";
 import { activeToolForMode, enterToolMode, restoreToolMode } from "./session/toolModeTransitions";
 import { useDeleteConfirmation } from "./session/useDeleteConfirmation";
 import { useEscapeShortcut, usePointMoveKeys } from "./session/useMapKeyboard";
+import { findNearestRouteNode, findSelectionCandidates } from "./selectionCandidates";
 
 const MAP_EDITOR_PROJECT_ID = "proj-echague";
+const BATCHED_CANVAS_THRESHOLD = 150;
+const SUPPORTS_BATCHED_CANVAS = import.meta.env.MODE !== "test" && typeof HTMLCanvasElement !== "undefined";
+const pixelToleranceDegrees = (zoom: number, px = 10) => (px * 360) / (256 * Math.pow(2, zoom));
 
 export function MapEditor() {
   const { session } = useAuth();
@@ -307,25 +311,34 @@ export function MapEditor() {
     layerMode,
     selected,
     currentMapBounds,
+    editingPathId,
   );
 
-  const visibleIndoorLocations = useVisibleIndoorLocations(buildingContentLocations, currentBuildings, currentMapZoom);
   const indoor = useIndoorLocationPlacement(
     overlay,
     { buildings: currentBuildings, locations: buildingContentLocations, zoom: currentMapZoom },
     setError,
   );
   const indoorPlacement = indoor.placement;
+  const visibleIndoorLocations = useVisibleIndoorLocations(
+    buildingContentLocations,
+    currentBuildings,
+    currentMapZoom,
+    currentMapBounds,
+    selected?.type === "location" ? selected.id : null,
+    selected?.type === "location" ? selected.locationType : null,
+    indoorPlacement?.locationId ?? null,
+  );
 
   const {
     location: selectedLocation,
     node: selectedNode,
     building: selectedBuilding,
-  } = selectedMapObjects(selected, {
+  } = useMemo(() => selectedMapObjects(selected, {
     contentLocations: buildingContentLocations,
     nodes: currentNodes,
     buildings: currentBuildings,
-  });
+  }), [selected, buildingContentLocations, currentNodes, currentBuildings]);
   const nodeFrame = useRouteNodeFrame(selectedNode, {
     workflow: routeNodeWorkflow,
     saving,
@@ -337,7 +350,10 @@ export function MapEditor() {
   });
   const { moveDistanceMeters, movingOutsideBoundary } = pointTool;
   const movingObjectName = selectedNode?.name ?? "Route Node";
-  const selectedBuildingView = selectedBuildingViewFor(selectedBuilding, currentLocations, currentNodes);
+  const selectedBuildingView = useMemo(
+    () => selectedBuildingViewFor(selectedBuilding, currentLocations, currentNodes),
+    [selectedBuilding, currentLocations, currentNodes],
+  );
   const selectedBuildingLocation = selectedBuildingView?.location;
 
   const applyRouteIntent = (intent: MapRouteIntent) => {
@@ -408,19 +424,30 @@ export function MapEditor() {
     setError,
   });
 
+  const applySelectionRef = useRef({
+    loadForSelection: pathway.loadForSelection,
+    loadNodeFrame: nodeFrame.load,
+    setPointPosition: pointTool.setPosition,
+  });
+  applySelectionRef.current = {
+    loadForSelection: pathway.loadForSelection,
+    loadNodeFrame: nodeFrame.load,
+    setPointPosition: pointTool.setPosition,
+  };
+
   const applySelection = useCallback((type: MapSelectionType, id: string) => {
     if (type === "pathway") {
-      const outcome = pathway.loadForSelection(id);
+      const outcome = applySelectionRef.current.loadForSelection(id);
       // Path mode makes the Pathway's points draggable, so selecting one only enters it for an admin who may edit.
       if (outcome) setMode(outcome === "edit" && canEdit ? "path" : "select");
     }
     if (type === "node") {
       const node = currentNodes.find((candidate) => candidate.id === id);
       if (node) {
-        nodeFrame.load(node);
+        applySelectionRef.current.loadNodeFrame(node);
       }
     }
-    pointTool.setPosition(null);
+    applySelectionRef.current.setPointPosition(null);
   }, [currentNodes, currentPathways, canEdit]);
   const { popover: selectionPopover, clearPopover: clearSelectionPopover, selectObject, selectCanvasObject, selectCandidate } = useMapSelection(
     mode,
@@ -458,6 +485,34 @@ export function MapEditor() {
 
   const onMapClick = async (point: [number, number]) => {
     if (indoor.handleMapClick(point)) return;
+    const nodesBatched = SUPPORTS_BATCHED_CANVAS && !isOverviewZoom && visible.nodes.length > BATCHED_CANVAS_THRESHOLD;
+    const pathwaysBatched = SUPPORTS_BATCHED_CANVAS && visible.pathways.length > BATCHED_CANVAS_THRESHOLD;
+    if (nodesBatched || pathwaysBatched) {
+      const hitRadius = pixelToleranceDegrees(currentMapZoom, 10);
+      if (nodesBatched) {
+        const hitNode = findNearestRouteNode(point, visible.nodes, hitRadius);
+        if (hitNode) {
+          if (mode === "path") {
+            handleRouteNodeClick(hitNode);
+          } else {
+            selectCanvasObject({ type: "node", id: hitNode.id }, point);
+          }
+          return;
+        }
+      }
+      if (pathwaysBatched) {
+        const candidates = findSelectionCandidates(
+          point,
+          { locations: [], nodes: currentNodes, pathways: visible.pathways, buildings: [] },
+          hitRadius,
+        );
+        const pathwayHit = candidates.find((candidate) => candidate.type === "pathway");
+        if (pathwayHit) {
+          selectCanvasObject({ type: "pathway", id: pathwayHit.id }, point);
+          return;
+        }
+      }
+    }
     if (mode === "select") {
       setSelected(null);
       clearSelectionPopover();
@@ -684,56 +739,296 @@ export function MapEditor() {
     selectCanvasObject({ type: "node", id: node.id }, [node.lat, node.lng]);
   };
 
-  const inspectorModel = mapInspectorModel({
+  const canShowInspector = Boolean(selected) && !networkBrowserOpen
+    && (mode === "select" || selected?.type === "path_point" || selected?.type === "pathway");
+
+  const inspectorActionsRef = useRef({
+    startSelectedBuildingGeometryEdit,
+    openIndoorLocationHandoff,
+    setOwnerModal,
+    setError,
+    indoorSetChooserOpen: indoor.setChooserOpen,
+    pointToolBeginEntrancePlacement: pointTool.beginEntrancePlacement,
+    setMode,
+    entranceSetLinking: entranceLinking.setLinking,
+    entranceLinkExistingEntrance: entranceLinking.linkExistingEntrance,
+    setDeleteConfirmation,
+    putNode: overlay.putNode,
+    handleStartMoveNode,
+    setSelected,
+    applyPathwayFrame,
+    cancelPathwayFrame,
+    reshapePathway,
+    startPathPointConversion,
+  });
+  inspectorActionsRef.current = {
+    startSelectedBuildingGeometryEdit,
+    openIndoorLocationHandoff,
+    setOwnerModal,
+    setError,
+    indoorSetChooserOpen: indoor.setChooserOpen,
+    pointToolBeginEntrancePlacement: pointTool.beginEntrancePlacement,
+    setMode,
+    entranceSetLinking: entranceLinking.setLinking,
+    entranceLinkExistingEntrance: entranceLinking.linkExistingEntrance,
+    setDeleteConfirmation,
+    putNode: overlay.putNode,
+    handleStartMoveNode,
+    setSelected,
+    applyPathwayFrame,
+    cancelPathwayFrame,
+    reshapePathway,
+    startPathPointConversion,
+  };
+
+  const stableInspectorActions = useMemo(() => ({
+    building: (view: NonNullable<typeof selectedBuildingView>) => ({
+      onReshape: () => inspectorActionsRef.current.startSelectedBuildingGeometryEdit(),
+      onEditDetails: () => inspectorActionsRef.current.setOwnerModal("location"),
+      onAddIndoorLocation: () => inspectorActionsRef.current.openIndoorLocationHandoff(view.building),
+      onMarkIndoorLocation: () => {
+        inspectorActionsRef.current.setError("");
+        inspectorActionsRef.current.indoorSetChooserOpen(true);
+      },
+      onAddEntrance: () => {
+        inspectorActionsRef.current.pointToolBeginEntrancePlacement(`${view.building.name} Entrance`, view.associationId);
+        inspectorActionsRef.current.setMode("place");
+      },
+      onToggleLinkEntrance: () => inspectorActionsRef.current.entranceSetLinking((open) => !open),
+      onLinkEntrance: (node: RouteNode) => inspectorActionsRef.current.entranceLinkExistingEntrance(view, node),
+      onDelete: () => inspectorActionsRef.current.setDeleteConfirmation({ kind: "building", id: view.building.id, name: view.building.name }),
+    }),
+    onEditLocationDetails: () => inspectorActionsRef.current.setOwnerModal("location"),
+    onError: (message: string) => inspectorActionsRef.current.setError(message),
+    onNodeUpdated: (node: RouteNode) => inspectorActionsRef.current.putNode(node),
+    onMoveNode: () => inspectorActionsRef.current.handleStartMoveNode(),
+    onSelect: (next: MapSelection | null) => inspectorActionsRef.current.setSelected(next),
+    onDelete: (confirmation: Parameters<typeof setDeleteConfirmation>[0]) => inspectorActionsRef.current.setDeleteConfirmation(confirmation),
+    onApplyPathway: () => inspectorActionsRef.current.applyPathwayFrame(),
+    onCancelPathway: () => inspectorActionsRef.current.cancelPathwayFrame(),
+    onReshapePathway: (path: Pathway) => inspectorActionsRef.current.reshapePathway(path),
+    onStartPathPointConversion: () => inspectorActionsRef.current.startPathPointConversion(),
+  }), []);
+
+  const inspectorModel = useMemo(() => {
+    if (!canShowInspector) return null;
+    return mapInspectorModel({
+      selected,
+      selection: {
+        building: selectedBuildingView,
+        location: selectedLocation,
+        node: selectedNode,
+        path: selectedPath,
+      },
+      current: {
+        buildings: currentBuildings,
+        locations: currentLocations,
+        nodes: currentNodes,
+        pathways: currentPathways,
+        contentLocations: buildingContentLocations,
+      },
+      editors: { pathway, nodeFrame, routeNodeWorkflow },
+      campusBoundary,
+      buildingAssociationOptions,
+      savingAction,
+      linkingEntrance: entranceLinking.linking,
+      can,
+      actions: stableInspectorActions,
+    });
+  }, [
+    canShowInspector,
     selected,
-    selection: {
-      building: selectedBuildingView,
-      location: selectedLocation,
-      node: selectedNode,
-      path: selectedPath,
-    },
-    current: {
-      buildings: currentBuildings,
-      locations: currentLocations,
-      nodes: currentNodes,
-      pathways: currentPathways,
-      contentLocations: buildingContentLocations,
-    },
-    editors: { pathway, nodeFrame, routeNodeWorkflow },
+    selectedBuildingView,
+    selectedLocation,
+    selectedNode,
+    selectedPath,
+    currentBuildings,
+    currentLocations,
+    currentNodes,
+    currentPathways,
+    buildingContentLocations,
+    pathway,
+    nodeFrame,
+    routeNodeWorkflow,
     campusBoundary,
     buildingAssociationOptions,
     savingAction,
-    linkingEntrance: entranceLinking.linking,
+    entranceLinking.linking,
     can,
-    actions: {
-      building: (view) => ({
-        onReshape: startSelectedBuildingGeometryEdit,
-        onEditDetails: () => setOwnerModal("location"),
-        onAddIndoorLocation: () => openIndoorLocationHandoff(view.building),
-        onMarkIndoorLocation: () => { setError(""); indoor.setChooserOpen(true); },
-        onAddEntrance: () => {
-          pointTool.beginEntrancePlacement(`${view.building.name} Entrance`, view.associationId);
-          setMode("place");
-        },
-        onToggleLinkEntrance: () => entranceLinking.setLinking((open) => !open),
-        onLinkEntrance: (node) => entranceLinking.linkExistingEntrance(view, node),
-        onDelete: () => setDeleteConfirmation({ kind: "building", id: view.building.id, name: view.building.name }),
-      }),
-      onEditLocationDetails: () => setOwnerModal("location"),
-      onError: setError,
-      onNodeUpdated: overlay.putNode,
-      onMoveNode: handleStartMoveNode,
-      onSelect: setSelected,
-      onDelete: setDeleteConfirmation,
-      onApplyPathway: applyPathwayFrame,
-      onCancelPathway: cancelPathwayFrame,
-      onReshapePathway: reshapePathway,
-      onStartPathPointConversion: startPathPointConversion,
-    },
-  });
+    stableInspectorActions,
+  ]);
   // While the inspector is open, the legend and issues tray give way to it (their state returns when it closes).
-  const inspectorOpen = Boolean(inspectorModel) && !networkBrowserOpen
-    && (mode === "select" || selected?.type === "path_point" || selected?.type === "pathway");
+  const inspectorOpen = Boolean(inspectorModel) && canShowInspector;
+
+  const handleSelectIndoorLocation = useCallback((location: Location) => {
+    clearSelectionPopover();
+    setSelected(locationSelection(location));
+  }, [clearSelectionPopover]);
+
+  const handleDismissNetworkBrowser = useCallback(() => {
+    setNetworkBrowserOpen(false);
+  }, []);
+
+  const layerCallbacksRef = useRef({
+    setPathPoints: pathway.setPathPoints,
+    setSelectedPathPointIndex: pathway.setSelectedPathPointIndex,
+    setPathDraftDirty: pathway.setPathDraftDirty,
+    setPathPointDragPreview: pathway.setPathPointDragPreview,
+    insertPathPoint: pathway.insertPathPoint,
+    updatePolygonVertex: buildingEditor.updatePolygonVertex,
+    insertPolygonVertex: buildingEditor.insertPolygonVertex,
+    movePolygon: buildingEditor.movePolygon,
+    editPosition: pointTool.editPosition,
+    updateMovePosition: pointTool.updateMovePosition,
+    rejectDrop: pointTool.rejectDrop,
+    setDragging: pointTool.setDragging,
+    selectCanvasObject,
+    selectObject,
+    handleSelectIndoorLocation,
+    handleRouteNodeClick,
+  });
+  layerCallbacksRef.current = {
+    setPathPoints: pathway.setPathPoints,
+    setSelectedPathPointIndex: pathway.setSelectedPathPointIndex,
+    setPathDraftDirty: pathway.setPathDraftDirty,
+    setPathPointDragPreview: pathway.setPathPointDragPreview,
+    insertPathPoint: pathway.insertPathPoint,
+    updatePolygonVertex: buildingEditor.updatePolygonVertex,
+    insertPolygonVertex: buildingEditor.insertPolygonVertex,
+    movePolygon: buildingEditor.movePolygon,
+    editPosition: pointTool.editPosition,
+    updateMovePosition: pointTool.updateMovePosition,
+    rejectDrop: pointTool.rejectDrop,
+    setDragging: pointTool.setDragging,
+    selectCanvasObject,
+    selectObject,
+    handleSelectIndoorLocation,
+    handleRouteNodeClick,
+  };
+
+  const stableLayerCallbacks = useMemo(() => ({
+    setPathPoints: ((value) => layerCallbacksRef.current.setPathPoints(value)) as typeof pathway.setPathPoints,
+    setSelectedPathPointIndex: (index: number | null) => layerCallbacksRef.current.setSelectedPathPointIndex(index),
+    setPathDraftDirty: (dirty: boolean) => layerCallbacksRef.current.setPathDraftDirty(dirty),
+    setPathPointDragPreview: (preview: { index: number; point: [number, number] } | null) => layerCallbacksRef.current.setPathPointDragPreview(preview),
+    insertPathPoint: (segmentIndex: number) => layerCallbacksRef.current.insertPathPoint(segmentIndex),
+    updatePolygonVertex: (index: number, point: [number, number]) => layerCallbacksRef.current.updatePolygonVertex(index, point),
+    insertPolygonVertex: (index: number) => layerCallbacksRef.current.insertPolygonVertex(index),
+    movePolygon: (point: [number, number]) => layerCallbacksRef.current.movePolygon(point),
+    editPosition: (point: [number, number]) => layerCallbacksRef.current.editPosition(point),
+    updateMovePosition: (point: [number, number], snapped: boolean) => layerCallbacksRef.current.updateMovePosition(point, snapped),
+    rejectDrop: () => layerCallbacksRef.current.rejectDrop(),
+    setDragging: (dragging: boolean) => layerCallbacksRef.current.setDragging(dragging),
+  }), []);
+
+  const mapLayerView = useMemo(
+    () => ({ mode, layerMode, selected, isOverviewZoom, campusBoundary, mapBounds: currentMapBounds }),
+    [mode, layerMode, selected, isOverviewZoom, campusBoundary, currentMapBounds],
+  );
+  const mapLayerCurrent = useMemo(
+    () => ({
+      buildings: currentBuildings,
+      nodes: currentNodes,
+      contentLocations: buildingContentLocations,
+      visibleIndoorLocations,
+    }),
+    [currentBuildings, currentNodes, buildingContentLocations, visibleIndoorLocations],
+  );
+  const pathwayDraftId = pathway.pathwayDraft?.id ?? null;
+  const pathwayDraftType = pathway.pathwayDraft?.type;
+  const mapLayerPathway = useMemo(
+    () => ({
+      editingPathId,
+      activePathway: pathway.activePathway ?? null,
+      pathPoints: pathway.pathPoints,
+      pathPointDragPreview: pathway.pathPointDragPreview,
+      pathwayDraftId,
+      pathwayDraftType,
+      selectedPathPointIndex: pathway.selectedPathPointIndex,
+      canModify: pathway.canModify,
+      setPathPoints: stableLayerCallbacks.setPathPoints,
+      setSelectedPathPointIndex: stableLayerCallbacks.setSelectedPathPointIndex,
+      setPathDraftDirty: stableLayerCallbacks.setPathDraftDirty,
+      setPathPointDragPreview: stableLayerCallbacks.setPathPointDragPreview,
+      insertPathPoint: stableLayerCallbacks.insertPathPoint,
+    }),
+    [
+      editingPathId,
+      pathway.activePathway,
+      pathway.pathPoints,
+      pathway.pathPointDragPreview,
+      pathwayDraftId,
+      pathwayDraftType,
+      pathway.selectedPathPointIndex,
+      pathway.canModify,
+      stableLayerCallbacks,
+    ],
+  );
+  const mapLayerBuildingEditor = useMemo(
+    () => ({
+      editingBuildingId: buildingEditor.editingBuildingId,
+      points,
+      polygonInvalid: buildingEditor.polygonInvalid,
+      polygonInteraction,
+      updatePolygonVertex: stableLayerCallbacks.updatePolygonVertex,
+      insertPolygonVertex: stableLayerCallbacks.insertPolygonVertex,
+      movePolygon: stableLayerCallbacks.movePolygon,
+    }),
+    [
+      buildingEditor.editingBuildingId,
+      points,
+      buildingEditor.polygonInvalid,
+      polygonInteraction,
+      stableLayerCallbacks,
+    ],
+  );
+  const mapLayerPointTool = useMemo(
+    () => ({
+      movingId: pointTool.movingId,
+      moveOrigin: pointTool.moveOrigin,
+      position: pointTool.position,
+      snapped: pointTool.snapped,
+      editPosition: stableLayerCallbacks.editPosition,
+      updateMovePosition: stableLayerCallbacks.updateMovePosition,
+      rejectDrop: stableLayerCallbacks.rejectDrop,
+      setDragging: stableLayerCallbacks.setDragging,
+    }),
+    [
+      pointTool.movingId,
+      pointTool.moveOrigin,
+      pointTool.position,
+      pointTool.snapped,
+      stableLayerCallbacks,
+    ],
+  );
+  const indoorPlacementLocationId = indoorPlacement?.locationId ?? null;
+  const indoorPlacementPosition = indoorPlacement?.position ?? null;
+  const mapLayerIndoor = useMemo(
+    () => ({
+      placementLocationId: indoorPlacementLocationId,
+      placementPosition: indoorPlacementPosition,
+    }),
+    [indoorPlacementLocationId, indoorPlacementPosition],
+  );
+  const mapLayerMove = useMemo(
+    () => ({
+      snapTargets: pointSnapTargets,
+      outsideBoundary: movingOutsideBoundary,
+      distanceMeters: moveDistanceMeters,
+    }),
+    [pointSnapTargets, movingOutsideBoundary, moveDistanceMeters],
+  );
+  const mapLayerActions = useMemo(
+    () => ({
+      onSelectCanvasObject: (selection: MapSelection, anchor: [number, number]) => layerCallbacksRef.current.selectCanvasObject(selection, anchor),
+      onSelectObject: (selection: MapSelection) => layerCallbacksRef.current.selectObject(selection),
+      onSelectIndoorLocation: (location: Location) => layerCallbacksRef.current.handleSelectIndoorLocation(location),
+      onClickNode: (node: RouteNode) => layerCallbacksRef.current.handleRouteNodeClick(node),
+      onSelect: setSelected,
+      onError: setError,
+    }),
+    [],
+  );
 
   // A Pathway being created is edited and saved in its inspector, so the tool panel steps aside rather than lie beneath it.
   const newPathwayInspectorOpen = inspectorOpen && mode === "path" && selected?.type === "pathway"
@@ -784,27 +1079,15 @@ export function MapEditor() {
             />
 
             <MapLayers
-              view={{ mode, layerMode, selected, isOverviewZoom, campusBoundary, mapBounds: currentMapBounds }}
+              view={mapLayerView}
               visible={visible}
-              current={{
-                buildings: currentBuildings,
-                nodes: currentNodes,
-                contentLocations: buildingContentLocations,
-                visibleIndoorLocations,
-              }}
-              editors={{ pathway, buildingEditor, pointTool, indoor }}
-              move={{ snapTargets: pointSnapTargets, outsideBoundary: movingOutsideBoundary, distanceMeters: moveDistanceMeters }}
-              actions={{
-                onSelectCanvasObject: selectCanvasObject,
-                onSelectObject: selectObject,
-                onSelectIndoorLocation: (location) => {
-                  clearSelectionPopover();
-                  setSelected(locationSelection(location));
-                },
-                onClickNode: handleRouteNodeClick,
-                onSelect: setSelected,
-                onError: setError,
-              }}
+              current={mapLayerCurrent}
+              pathway={mapLayerPathway}
+              buildingEditor={mapLayerBuildingEditor}
+              pointTool={mapLayerPointTool}
+              indoor={mapLayerIndoor}
+              move={mapLayerMove}
+              actions={mapLayerActions}
             />
           </MapContainer>
 
@@ -828,7 +1111,7 @@ export function MapEditor() {
               buildings={allSessionBuildings}
               selected={networkBrowserSelection}
               onSelect={handleNetworkBrowserSelection}
-              onDismiss={() => setNetworkBrowserOpen(false)}
+              onDismiss={handleDismissNetworkBrowser}
               className=""
             />
           )}

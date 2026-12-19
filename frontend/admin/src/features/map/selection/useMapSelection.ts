@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { Building, Location, Pathway, RouteNode } from "../../../types";
 import type { MapPoint } from "../campusBoundary";
 import type { EditorMode } from "../types";
@@ -50,25 +50,28 @@ export function useMapSelection(
     onSelected(selection.type, selection.id);
   }, [onSelected, setSelected]);
 
-  const selectCanvasObject = (selection: MapSelection, anchor: MapPoint) => {
+  const objectsRef = useRef(objects);
+  objectsRef.current = objects;
+
+  const selectCanvasObject = useCallback((selection: MapSelection, anchor: MapPoint) => {
     if (mode !== "select") {
       selectObject(selection);
       return;
     }
-    const candidates = findSelectionCandidates(anchor, objects);
+    const candidates = findSelectionCandidates(anchor, objectsRef.current);
     if (candidates.length <= 1) {
       selectObject(selection);
       return;
     }
     setSelected(null);
     setPopover({ anchor, candidates });
-  };
+  }, [mode, selectObject, setSelected]);
 
-  const selectCandidate = (candidate: SelectionCandidate) => {
+  const selectCandidate = useCallback((candidate: SelectionCandidate) => {
     selectObject(candidate.type === "location"
       ? { type: "location", id: candidate.id, locationType: candidate.locationType }
       : { type: candidate.type, id: candidate.id });
-  };
+  }, [selectObject]);
 
   return { popover, clearPopover, selectObject, selectCanvasObject, selectCandidate };
 }
