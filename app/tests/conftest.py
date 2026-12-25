@@ -3,6 +3,8 @@ import pkgutil
 import sys
 from pathlib import Path
 
+import pytest
+
 APP_ROOT = Path(__file__).resolve().parents[1]
 
 for path in (APP_ROOT, APP_ROOT / "routes", APP_ROOT / "services"):
@@ -24,3 +26,20 @@ for path in (APP_ROOT, APP_ROOT / "routes", APP_ROOT / "services"):
 # existing ones, cannot break an unrelated test file by being added.
 for module in pkgutil.iter_modules([str(APP_ROOT / "model")]):
     importlib.import_module(f"model.{module.name}")
+
+
+# Cheap password hashing for tests.
+#
+# Production spends 600,000 PBKDF2 rounds per hash on purpose, and the suite
+# hashes well over a hundred times, which was more than half of its running
+# time. One round exercises the same code and the same stored format. The real
+# setting is kept here so password_hashing.py can still assert it.
+security = importlib.import_module("services.security")
+PRODUCTION_PASSWORD_HASH_METHOD = security.PASSWORD_HASH_METHOD
+security.PASSWORD_HASH_METHOD = "pbkdf2:sha256:1"
+security._DUMMY_HASH = security.hash_password("dummy-password")
+
+
+@pytest.fixture
+def production_password_hash_method():
+    return PRODUCTION_PASSWORD_HASH_METHOD
