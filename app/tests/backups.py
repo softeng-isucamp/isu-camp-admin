@@ -578,6 +578,8 @@ def test_an_automatic_run_still_sweeps_partials_nobody_owns(app, monkeypatch, tm
     abandoned = tmp_path / "20261011-075702Z.dump.partial"
     abandoned.write_bytes(b"PGDMP-abandoned")
     fake_tool(monkeypatch)
+    # A real dump is minutes long; this one is done at once.
+    monkeypatch.setattr(backup_schedule, "POLL_SECONDS", 0.01)
 
     job = backup_schedule.run_backup_now(app=None, keep=7)
 
